@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -23,7 +23,7 @@ namespace ConquestModConfigurator
 
     internal static class ModInstallation
     {
-        public const string WorkshopItem = "3857143186";
+        public const string WorkshopItem = "3858269020";
         private const string GameName = "Call to Arms - Gates of Hell";
 
         private const string LocalName = "conquest_horde_alltech";
@@ -536,7 +536,7 @@ namespace ConquestModConfigurator
         public static string AddLevels(string status)
         {
             if (!Regex.IsMatch(status, @"^\s*\{saveinfo\s+\{version\s+9\}") ||
-                !Regex.IsMatch(status, @"(?m)^\s*\{mods\s+[^{}]*""(?:conquest_horde_alltech|mod_3857143186|3857143186)(?::\d+)?""[^{}]*\}") ||
+                !Regex.IsMatch(status, @"(?m)^\s*\{mods\s+[^{}]*""(?:conquest_horde_alltech|(?:mod_)?3857143186|(?:mod_)?3858269020)(?::\d+)?""[^{}]*\}") ||
                 !Regex.IsMatch(status, @"(?m)^\s*\{army\s+(ger|rus|fin|eng|usa)\}"))
                 throw new InvalidDataException(UiLanguage.Text("仅支持使用本 MOD、已知阵营的第 9 版征服存档。", "Only version 9 Conquest saves using this mod and a supported nation are accepted."));
             var map = Regex.Match(status, @"(?m)^[ \t]*\{mapPoints\b");
