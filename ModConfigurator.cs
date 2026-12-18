@@ -1,4 +1,4 @@
-﻿﻿﻿using System;
+﻿﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -1383,6 +1383,14 @@ namespace ConquestModConfigurator
                 foreach (Match item in Regex.Matches(block.Groups[1].Value, @"""([^""]+)"""))
                 {
                     string key = Regex.Replace(item.Groups[1].Value, @":\d+$", "");
+                    if (key.Equals("mod_3857143186", StringComparison.OrdinalIgnoreCase) ||
+                        key.Equals("3857143186", StringComparison.Ordinal))
+                    {
+                        Warnings.Add(UiLanguage.Text(
+                            "旧工坊版 3857143186 仍在启用列表中，已跳过它的覆盖文件。请在游戏中停用旧版、启用新版 3858269020。",
+                            "Legacy Workshop item 3857143186 is still enabled. Its overrides were skipped. Disable it in game and enable item 3858269020."));
+                        continue;
+                    }
                     if (ModInstallation.IsThisMod(modDir, key)) { Order.Add(key); seen = true; if (Inspect != null) Inspect(key,modDir,UiLanguage.Text("本 MOD", "This mod")); continue; }
                     if (key == "." || key == ".." || key.Length == 0 || key.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
                     string dir = Regex.IsMatch(key, @"^mod_\d+$", RegexOptions.IgnoreCase)
