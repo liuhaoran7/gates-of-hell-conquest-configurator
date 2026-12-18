@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -105,6 +105,18 @@ namespace ConquestModConfigurator
             if (active.Count > 0) copies = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
             if (copies.Contains(remembered)) return remembered;
             if (copies.Count == 1) foreach (string copy in copies) return copy;
+            // A subscribed replacement may be installed before the game saves its new load order.
+            if (active.Count == 0)
+            {
+                string workshop = null;
+                foreach (string copy in copies)
+                {
+                    if (WorkshopSteamApps(copy) == null) continue;
+                    if (workshop != null) return null;
+                    workshop = copy;
+                }
+                return workshop;
+            }
             return null;
         }
 
