@@ -617,7 +617,7 @@ namespace ConquestModConfigurator
             }
         }
 
-        public static string ApplyAll(string modDir, ModConfig cfg)
+        public static string ApplyAll(string modDir, ModConfig cfg, Action<string> progress = null)
         {
             string gameLogicPak = FindPak(modDir, "gamelogic.pak");
             if (gameLogicPak == null)
@@ -626,7 +626,10 @@ namespace ConquestModConfigurator
             }
             string propertiesPak = FindPak(modDir, "properties.pak");
 
+            if (progress == null) progress = delegate { };
+            progress(UiLanguage.Text("正在扫描游戏资源和已启用的 MOD…", "Scanning game archives and active mods…"));
             var inputs = ScanInputs(modDir,gameLogicPak,cfg);
+            progress(UiLanguage.Text("正在应用征服、科技和补给设置…", "Applying campaign, research and supply settings…"));
             ApplyAllies(modDir,inputs,cfg);
             ApplyBattle(modDir,inputs,cfg);
 
@@ -647,9 +650,10 @@ namespace ConquestModConfigurator
 
             // 6. Update set/stuff/gun/* (Tank & Artillery range and accuracy)
             string summary;
-            int gunFilesWritten = ApplyGunConfigs(modDir, inputs, cfg, out summary);
+            int gunFilesWritten = ApplyGunConfigs(modDir, inputs, cfg, progress, out summary);
 
             // 7. Update set/difficulty/multiplayer.dl (Optional global accuracy)
+            progress(UiLanguage.Text("正在应用等级、天气并保存配置…", "Applying levels and weather, saving settings…"));
             ApplyDifficultyConfig(modDir, cfg);
 
             ApplyLevels(modDir, gameLogicPak, cfg.VeteranCap);
@@ -1042,7 +1046,7 @@ namespace ConquestModConfigurator
                 foreach (string filespec in Directory.GetFiles(dir, "*.set", SearchOption.AllDirectories))
                     ReadFile(WeatherPrefix + filespec.Substring(dir.Length + 1), source, () => File.OpenRead(filespec));
             }
-            public int ArmorCount, PenCount;
+            public int ArmorCount, PenCount, Skipped;
             public readonly Dictionary<string,string> Vehicles = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             public readonly Dictionary<string,string> VehicleSource = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             private const string VehicleRoot = "entity/-vehicle/";
@@ -1374,10 +1378,86 @@ namespace ConquestModConfigurator
             return Regex.Replace(data, @"\x00(\d+)\x00", m => comments[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]);
         }
 
-        private static void StageArmor(string modDir, string temp, ModConfig cfg, GunScan scan, Stack<Action> undo)
+        private static string OutputIndex(string modDir)
+        {
+            string root = Path.GetFullPath(modDir).TrimEnd('\\').ToUpperInvariant();
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ConquestConfigurator", "generated", Fingerprint(Encoding.UTF8.GetBytes(root)) + ".txt");
+        }
+
+        private static string Fingerprint(byte[] data)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+        }
+
+        private sealed class OutputHistory
+        {
+            private readonly Dictionary<string,string> hashes = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            private readonly List<string> next = new List<string>();
+            private readonly string path;
+
+            public OutputHistory(string modDir)
+            {
+                path = OutputIndex(modDir);
+                if (!File.Exists(path)) return;
+                foreach (string line in File.ReadLines(path))
+                    if (line.Length > 65 && line[64] == '\t') hashes[line.Substring(65)] = line.Substring(0,64);
+            }
+
+            public bool Generated(string key, string file, bool listed, Func<bool> legacy)
+            {
+                string hash;
+                if (hashes.TryGetValue(key, out hash))
+                    return Fingerprint(File.ReadAllBytes(file)) == hash || legacy();
+                return listed || legacy();
+            }
+
+            public void Record(string key, string file)
+            {
+                next.Add(Fingerprint(File.ReadAllBytes(file)) + "\t" + key);
+            }
+
+            public void Save()
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                string temp = path + "." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.WriteAllLines(temp, next, Utf8NoBom);
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+        }
+
+        private static bool MatchesOldArmor(GunScan scan, ModConfig previous, string rel, string file)
+        {
+            string original;
+            if (!scan.Vehicles.TryGetValue(rel, out original)) return false;
+            double factor = previous.ArmorFactor(0, VehicleNation(rel));
+            if (IsNearOne(factor)) return false;
+            string generated = AdjustData(original, factor, true);
+            return generated != original && generated == GunScan.Bytes.GetString(File.ReadAllBytes(file));
+        }
+
+        private static void KeepCustom(GunScan scan, string file, string copy, string rel)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(copy));
+            if (File.Exists(copy))
+            {
+                scan.Skipped++;
+                scan.Warnings.Add(UiLanguage.Text("保留自定义文件，跳过该项 ", "Preserved custom file, skipped override ") + rel);
+            }
+            File.Copy(file, copy, true);
+        }
+
+
+        private static void StageArmor(string modDir, string temp, ModConfig cfg, GunScan scan, Stack<Action> undo, OutputHistory history, ModConfig previous, ModConfig shipped)
         {
             string manifest = Path.Combine(modDir, "tools", "armor-files.txt");
-            if (!cfg.ArmorEnabled(0) && !File.Exists(manifest)) return;
+            if (!cfg.ArmorEnabled(0) && !File.Exists(manifest) && !File.Exists(OutputIndex(modDir))) return;
             string live = Path.Combine(modDir, "resource", "entity", "-vehicle");
             string next = Path.Combine(temp, "armor-next"), old = Path.Combine(temp, "armor-old");
             var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1402,8 +1482,6 @@ namespace ConquestModConfigurator
                 }
                 if (files.Count == 0) scan.Warnings.Add(UiLanguage.Text("未找到符合条件的装甲数据。", "No supported armor data found."));
             }
-            scan.ArmorCount = files.Count;
-            scan.Log.AppendLine(UiLanguage.Text("装甲覆写 ", "Armor overrides ") + files.Count + UiLanguage.Text("，其中第三方 ", ", including third-party files ") + third);
             if (Directory.Exists(live))
             {
                 // Keep any hand-authored files in the mod. Do not traverse links.
@@ -1418,11 +1496,16 @@ namespace ConquestModConfigurator
                     foreach (string file in Directory.GetFiles(dir))
                     {
                         string rel = file.Substring(live.Length+1).Replace('\\','/');
-                        if (owned.Contains(rel)) continue;
+                        if (history.Generated("armor/" + rel, file, owned.Contains(rel),
+                            () => MatchesOldArmor(scan, previous, rel, file) ||
+                                  (shipped != null && MatchesOldArmor(scan, shipped, rel, file)))) continue;
                         string copy = Path.Combine(next, rel);
-                        if (File.Exists(copy)) throw new IOException(UiLanguage.Text("已有自定义文件，未覆盖 ", "Kept existing custom file ") + rel);
-                        Directory.CreateDirectory(Path.GetDirectoryName(copy));
-                        File.Copy(file,copy);
+                        if (File.Exists(copy))
+                        {
+                            files.RemoveAll(id => id.Equals(rel, StringComparison.OrdinalIgnoreCase));
+                            if (scan.VehicleSource[rel] != "base") third--;
+                        }
+                        KeepCustom(scan, file, copy, rel);
                     }
                 }
                 Directory.Move(live, old);
@@ -1440,6 +1523,9 @@ namespace ConquestModConfigurator
                 File.Move(manifest, saved);
                 undo.Push(delegate { File.Move(saved, manifest); });
             }
+            scan.ArmorCount = files.Count;
+            scan.Log.AppendLine(UiLanguage.Text("装甲覆写 ", "Armor overrides ") + files.Count + UiLanguage.Text("，其中第三方 ", ", including third-party files ") + third);
+            foreach (string rel in files) history.Record("armor/" + rel, Path.Combine(live, rel));
             if (files.Count > 0)
             {
                 string list = Path.Combine(temp, "armor-next.txt");
@@ -1768,7 +1854,7 @@ function ConquestWaves.UpdatePurchasePhase()
 
         private static GunScan ScanInputs(string modDir, string pakPath, ModConfig cfg)
         {
-            var scan = new GunScan { ScanArmor = cfg.ArmorEnabled(0), ScanWeather = cfg.DisableMapHaze, ReadAllies = cfg.AllyRank > 0 || cfg.AllyTanks > 0 };
+            var scan = new GunScan { ScanArmor = cfg.ArmorEnabled(0) || ModInstallation.LoadConfig(modDir).ArmorEnabled(0), ScanWeather = cfg.DisableMapHaze, ReadAllies = cfg.AllyRank > 0 || cfg.AllyTanks > 0 };
             if (scan.ReadAllies)
                 scan.ReadPak(Path.Combine(Path.GetDirectoryName(pakPath),"map","multi.pak"),"map/","base");
             if (scan.ScanArmor)
@@ -1782,8 +1868,15 @@ function ConquestWaves.UpdatePurchasePhase()
             return scan;
         }
 
-        private static int ApplyGunConfigs(string modDir, GunScan scan, ModConfig cfg, out string summary)
+        private static int ApplyGunConfigs(string modDir, GunScan scan, ModConfig cfg, Action<string> progress, out string summary)
         {
+            progress(UiLanguage.Text("正在生成武器和视野配置…", "Generating weapon and sight settings…"));
+            var history = new OutputHistory(modDir);
+            ModConfig previous = ModInstallation.LoadConfig(modDir);
+            ModConfig shipped = ModInstallation.WorkshopSteamApps(modDir) == null ? null :
+                ModConfig.LoadIni(Path.Combine(modDir, "mod_config.ini"));
+            var oldExtras = new Lazy<Dictionary<string,string>>(() => ExtraFingerprints(previous, scan));
+            var shippedExtras = new Lazy<Dictionary<string,string>>(() => ExtraFingerprints(shipped, scan));
             string vision = BuildVision(scan, cfg);
             string visionPath = Path.Combine(modDir, "resource", "set", "vision", "vision_fields.inc");
             bool previousVision = File.Exists(visionPath);
@@ -1829,11 +1922,19 @@ function ConquestWaves.UpdatePurchasePhase()
                     foreach (string file in Directory.GetFiles(live, "*", SearchOption.AllDirectories))
                     {
                         string rel = file.Substring(stuff.Length + 1);
-                        if (owned.Contains(rel)) continue;
                         string copy = Path.Combine(temp, rel);
-                        if (File.Exists(copy)) throw new IOException(UiLanguage.Text("已有自定义文件，未覆盖 ", "Kept existing custom file ") + rel);
-                        Directory.CreateDirectory(Path.GetDirectoryName(copy));
-                        File.Copy(file, copy);
+                        if (history.Generated("extra/" + rel, file, owned.Contains(rel),
+                            () => {
+                                string actual = Fingerprint(File.ReadAllBytes(file)), expected;
+                                return (oldExtras.Value.TryGetValue(rel, out expected) && actual == expected) ||
+                                       (shippedExtras.Value.TryGetValue(rel, out expected) && actual == expected);
+                            })) continue;
+                        if (File.Exists(copy))
+                        {
+                            generated.RemoveAll(id => id.Equals(rel, StringComparison.OrdinalIgnoreCase));
+                            written--;
+                        }
+                        KeepCustom(scan, file, copy, rel);
                     }
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(manifest));
@@ -1875,8 +1976,18 @@ function ConquestWaves.UpdatePurchasePhase()
                         }
                     }
                     Directory.CreateDirectory(temp);
-                    StageArmor(modDir, temp, cfg, scan, undo);
+                    progress(UiLanguage.Text("正在核对并写入载具装甲…", "Checking and writing vehicle armor…"));
+                    StageArmor(modDir, temp, cfg, scan, undo, history, previous, shipped);
+                    foreach (string rel in generated) history.Record("extra/" + rel, Path.Combine(stuff, rel));
+                    string savedList = Path.Combine(temp, "old-extra-files.txt");
+                    if (File.Exists(manifest))
+                    {
+                        File.Move(manifest, savedList);
+                        undo.Push(delegate { File.Move(savedList, manifest); });
+                    }
+                    undo.Push(delegate { File.Delete(manifest); });
                     File.WriteAllLines(manifest, generated, Utf8NoBom);
+                    history.Save();
                 }
                 catch { while (undo.Count > 0) undo.Pop()(); throw; }
                 foreach (string folder in new[] { "gun", "reactive", "rifle", "pistol", "smg", "mgun", "mortar" })
@@ -1886,6 +1997,8 @@ function ConquestWaves.UpdatePurchasePhase()
             summary = string.Format(UiLanguage.Text("自动扫描 {0} 个已启用 MOD，第三方覆写 {1} 个，未识别国家 {2} 个。", "Scanned {0} active mods. Third-party overrides {1}. Unknown nation {2}."), scan.Mods, scan.Changed, scan.Unknown);
             if (scan.ScanArmor || cfg.ArmorEnabled(1) || cfg.ArmorEnabled(2))
                 summary += UiLanguage.Text("\r\n装甲覆写 ", "\r\nArmor overrides ") + scan.ArmorCount + UiLanguage.Text(" 个，穿深覆写 ", ", penetration overrides ") + scan.PenCount + UiLanguage.Text(" 个。", ".");
+            if (scan.Skipped > 0)
+                summary += UiLanguage.Text("\r\n保留自定义文件并跳过的项目数 ", "\r\nSkipped overrides to preserve custom files ") + scan.Skipped;
             scan.Log.AppendLine(summary);
             scan.Log.AppendLine("ActiveMods-v2 " + string.Join("|", scan.Order.ToArray()));
             foreach (string warning in scan.Warnings) scan.Log.AppendLine(UiLanguage.Text("注意 ", "Notice ") + warning);
@@ -2010,7 +2123,14 @@ function ConquestWaves.UpdatePurchasePhase()
             return result.ToString();
         }
 
-        private static int WriteExtra(string temp, ModConfig cfg, GunScan scan)
+        private static Dictionary<string,string> ExtraFingerprints(ModConfig cfg, GunScan scan)
+        {
+            var hashes = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            if (cfg != null) WriteExtra(null, cfg, scan, hashes);
+            return hashes;
+        }
+
+        private static int WriteExtra(string temp, ModConfig cfg, GunScan scan, Dictionary<string,string> hashes = null)
         {
             int written = 0;
             var patterns = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -2037,7 +2157,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 bool zero = cfg.NoSpread(nation);
                 if (!zero && IsNearOne(range) && IsNearOne(acc) && IsNearOne(reload))
                 {
-                    if (nation == "unknown" && Array.IndexOf(cfg.ByNation, true, group*3, 3) >= 0)
+                    if (hashes == null && nation == "unknown" && Array.IndexOf(cfg.ByNation, true, group*3, 3) >= 0)
                         scan.Log.AppendLine(key + UiLanguage.Text(" 国家未知，保留原值", " Unknown nation. Kept base settings."));
                     continue;
                 }
@@ -2076,6 +2196,11 @@ function ConquestWaves.UpdatePurchasePhase()
                 }
 
                 bool changed = output != item.Value;
+                if (hashes != null)
+                {
+                    if (changed) hashes[key.Replace('/', '\\')] = Fingerprint(GunScan.Bytes.GetBytes(output));
+                    continue;
+                }
                 scan.Log.AppendLine(key + " " + nation + UiLanguage.Text(" 射程 x", " range x") + range + (zero ? UiLanguage.Text(" 散布归零", " no spread") : UiLanguage.Text(" 精度 x", " accuracy x") + acc) + UiLanguage.Text(" 装填 x", " reload x") + reload + (changed ? UiLanguage.Text(" 已写入", " written") : UiLanguage.Text(" 未识别或继承", " unrecognized or inherited")));
                 if (!changed) continue;
                 string dst = Path.Combine(temp,key);
@@ -2084,7 +2209,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 if (scan.Sources[key] != "base") scan.Changed++;
                 written++;
             }
-            scan.Log.AppendLine(UiLanguage.Text("枪支与迫击炮覆写 ", "Small arms and mortar overrides ") + written);
+            if (hashes == null) scan.Log.AppendLine(UiLanguage.Text("枪支与迫击炮覆写 ", "Small arms and mortar overrides ") + written);
             return written;
         }
 
@@ -3193,28 +3318,34 @@ function ConquestWaves.UpdatePurchasePhase()
             TextBox scanReport = report;
             bool scanEnglish = UiLanguage.English;
             scanButton.Enabled=false;
-            report.Text=UiLanguage.Text("正在读取游戏启用列表和资源包目录…", "Reading mod load order and archives…");
-            try
+            using (var indicator = new ProgressBar { Dock = DockStyle.Bottom, Height = 6,
+                Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 24 })
             {
-                string result = await System.Threading.Tasks.Task.Run(() =>
+                scanReport.Parent.Controls.Add(indicator);
+                indicator.BringToFront();
+                report.Text=UiLanguage.Text("正在读取游戏启用列表和资源包目录…", "Reading mod load order and archives…");
+                try
                 {
-                    bool previousLanguage = UiLanguage.English;
-                    try
+                    string result = await System.Threading.Tasks.Task.Run(() =>
                     {
-                        UiLanguage.English = scanEnglish;
-                        return ModBuilder.Compatibility(_modDir);
-                    }
-                    finally { UiLanguage.English = previousLanguage; }
-                });
-                if (!scanReport.IsDisposed) scanReport.Text=result;
-            }
-            catch (Exception ex) { if (!scanReport.IsDisposed) scanReport.Text=UiLanguage.Text("检测失败  ", "Scan failed: ")+ex.Message; }
-            finally
-            {
-                if (!scanButton.IsDisposed)
+                        bool previousLanguage = UiLanguage.English;
+                        try
+                        {
+                            UiLanguage.English = scanEnglish;
+                            return ModBuilder.Compatibility(_modDir);
+                        }
+                        finally { UiLanguage.English = previousLanguage; }
+                    });
+                    if (!scanReport.IsDisposed) scanReport.Text=result;
+                }
+                catch (Exception ex) { if (!scanReport.IsDisposed) scanReport.Text=UiLanguage.Text("检测失败  ", "Scan failed: ")+ex.Message; }
+                finally
                 {
-                    scanButton.Enabled=true;
-                    if (repeatScan) { repeatScan=false; RefreshMods(); }
+                    if (!scanButton.IsDisposed)
+                    {
+                        scanButton.Enabled=true;
+                        if (repeatScan) { repeatScan=false; RefreshMods(); }
+                    }
                 }
             }
         }
@@ -3498,6 +3629,50 @@ function ConquestWaves.UpdatePurchasePhase()
             ApplySettings(false);
         }
 
+        private string ApplyWithProgress(ModConfig cfg)
+        {
+            bool english = UiLanguage.English;
+            string result = null;
+            Exception failure = null;
+            bool running = true;
+            using (var dialog = new Form {
+                Text = UiLanguage.Text("正在应用配置", "Applying settings"),
+                ClientSize = new Size(460, 116), StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, ControlBox = false,
+                ShowInTaskbar = false, BackColor = BackColor, ForeColor = ForeColor, Font = Font
+            })
+            {
+                var stage = new Label { Bounds = new Rectangle(20, 15, 420, 48),
+                    TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.White };
+                dialog.Controls.Add(stage);
+                dialog.Controls.Add(new ProgressBar { Bounds = new Rectangle(20, 70, 420, 18),
+                    Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 24 });
+                dialog.FormClosing += delegate(object sender, FormClosingEventArgs e) { e.Cancel = running; };
+                dialog.Shown += async delegate {
+                    IProgress<string> updates = new Progress<string>(message => {
+                        if (!stage.IsDisposed) stage.Text = message;
+                    });
+                    try
+                    {
+                        result = await System.Threading.Tasks.Task.Run(() => {
+                            bool savedLanguage = UiLanguage.English;
+                            try
+                            {
+                                UiLanguage.English = english;
+                                return ModBuilder.ApplyAll(_modDir, cfg, updates.Report);
+                            }
+                            finally { UiLanguage.English = savedLanguage; }
+                        });
+                    }
+                    catch (Exception ex) { failure = ex; }
+                    finally { running = false; dialog.Close(); }
+                };
+                dialog.ShowDialog(this);
+            }
+            if (failure != null) throw new IOException(failure.Message, failure);
+            return result;
+        }
+
         private void ApplySettings(bool launch)
         {
             try
@@ -3519,7 +3694,7 @@ function ConquestWaves.UpdatePurchasePhase()
                         return;
                     }
                 }
-                string msg = ModBuilder.ApplyAll(_modDir, cfg);
+                string msg = ApplyWithProgress(cfg);
                 msg += DefenseResearch.OnApply(this,_modDir,cfg.PlayerAllTechUnlock);
                 if (cfg.AllyRank>0 || cfg.AllyTanks>0)
                     msg += UiLanguage.Text("\r\n更换地图 MOD 或关闭 Auto Medic 前，请先关闭守军等级与坦克托管并应用。", "\r\nDisable guard veterancy and tank handover before changing map mods or disabling Auto Medic.");
