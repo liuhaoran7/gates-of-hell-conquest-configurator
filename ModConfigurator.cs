@@ -26,6 +26,117 @@ namespace ConquestModConfigurator
         public const string WorkshopItem = "3857143186";
         private const string GameName = "Call to Arms - Gates of Hell";
 
+        private const string LocalName = "conquest_horde_alltech";
+        private static readonly string LastFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ConquestConfigurator", "selected-mod.txt");
+
+        private static string ReadOptional(string path)
+        {
+            try { return File.Exists(path) ? File.ReadAllText(path) : ""; }
+            catch (IOException) { return ""; }
+            catch (UnauthorizedAccessException) { return ""; }
+        }
+
+        internal static bool ValidFolder(string path)
+        {
+            if (!Directory.Exists(path) || !File.Exists(Path.Combine(path, "mod.info"))) return false;
+            if (WorkshopSteamApps(path) == null &&
+                !new DirectoryInfo(path).Name.Equals(LocalName, StringComparison.OrdinalIgnoreCase)) return false;
+            return ModBuilder.FindPak(path, "gamelogic.pak") != null &&
+                   ModBuilder.FindPak(path, "properties.pak") != null;
+        }
+
+        private static IEnumerable<string> SteamRoots()
+        {
+            foreach (string key in new[] { @"HKEY_CURRENT_USER\Software\Valve\Steam",
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam",
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam" })
+            {
+                string root;
+                try
+                {
+                    root = Microsoft.Win32.Registry.GetValue(key,
+                        key.StartsWith("HKEY_CURRENT_USER") ? "SteamPath" : "InstallPath", null) as string;
+                }
+                catch (System.Security.SecurityException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                catch (IOException) { continue; }
+                if (Directory.Exists(root)) yield return root;
+            }
+            yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
+        }
+
+        internal static string Detect(IEnumerable<string> roots, string remembered, Func<string,string> options)
+        {
+            var libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string root in roots)
+            {
+                if (!Directory.Exists(root) || !libraries.Add(Path.GetFullPath(root))) continue;
+                string vdf = ReadOptional(Path.Combine(root, "steamapps", "libraryfolders.vdf"));
+                foreach (Match match in Regex.Matches(vdf, @"(?im)^\s*""(?:path|\d+)""\s+""([^""]+)"""))
+                {
+                    string path = match.Groups[1].Value.Replace(@"\\", @"\");
+                    if (Directory.Exists(path) && Path.IsPathRooted(path)) libraries.Add(Path.GetFullPath(path));
+                }
+            }
+            var copies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (ValidFolder(remembered)) copies.Add(remembered);
+            foreach (string root in libraries)
+            {
+                string apps = Path.Combine(root, "steamapps");
+                string local = Path.Combine(apps, "common", GameName, "mods", LocalName);
+                string workshop = Path.Combine(apps, "workshop", "content", "400750", WorkshopItem);
+                if (ValidFolder(local)) copies.Add(local);
+                if (ValidFolder(workshop)) copies.Add(workshop);
+            }
+            var active = new List<string>();
+            foreach (string copy in copies)
+            {
+                string text = Regex.Replace(ReadOptional(options(copy)), @"(?m);[^\r\n]*", "");
+                Match mods = Regex.Match(text, @"(?is)\{mods\b([^{}]*)\}");
+                foreach (Match item in Regex.Matches(mods.Groups[1].Value, @"""([^""]+)"""))
+                {
+                    if (!IsThisMod(copy, Regex.Replace(item.Groups[1].Value, @":\d+$", ""))) continue;
+                    active.Add(copy);
+                    break;
+                }
+            }
+            if (active.Count > 0) copies = new HashSet<string>(active, StringComparer.OrdinalIgnoreCase);
+            if (copies.Contains(remembered)) return remembered;
+            if (copies.Count == 1) foreach (string copy in copies) return copy;
+            return null;
+        }
+
+        internal static string Locate(bool interactive)
+        {
+            string found = Detect(SteamRoots(), ReadOptional(LastFolder).Trim(), dir => GameProfiles.FindOptions(dir));
+            if (found != null || !interactive) return found;
+            using (var picker = new FolderBrowserDialog())
+            {
+                picker.Description = "请选择征服模组目录（包含 mod.info） / Select the Conquest mod folder containing mod.info.";
+                picker.ShowNewFolderButton = false;
+                while (picker.ShowDialog() == DialogResult.OK)
+                {
+                    if (!ValidFolder(picker.SelectedPath))
+                    {
+                        MessageBox.Show("请检查模组目录和游戏资源 / Check the mod folder and game archives.");
+                        continue;
+                    }
+                    try
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(LastFolder));
+                        File.WriteAllText(LastFolder, picker.SelectedPath);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    return picker.SelectedPath;
+                }
+            }
+            return null;
+        }
+
+
         public static string WorkshopSteamApps(string modDir)
         {
             var item = new DirectoryInfo(modDir);
@@ -3762,39 +3873,24 @@ function ConquestWaves.UpdatePurchasePhase()
         [STAThread]
         static void Main(string[] args)
         {
-            string modDir = AppDomain.CurrentDomain.BaseDirectory;
-            if (args.Length > 0 && args[0].Equals("--apply", StringComparison.OrdinalIgnoreCase))
-            {
-                ModConfig cfg = ModInstallation.LoadConfig(modDir);
-                string msg = ModBuilder.ApplyAll(modDir, cfg);
-                Console.WriteLine(msg);
-                return;
-            }
-
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (args.Length == 2 && args[0].Equals("--mod-dir", StringComparison.OrdinalIgnoreCase))
-                modDir = Path.GetFullPath(args[1]);
-            if (!File.Exists(Path.Combine(modDir, "mod.info")))
+            bool apply = args.Length > 0 && args[0].Equals("--apply", StringComparison.OrdinalIgnoreCase);
+            bool explicitPath = args.Length == 2 && args[0].Equals("--mod-dir", StringComparison.OrdinalIgnoreCase);
+            string modDir = explicitPath ? args[1] : AppDomain.CurrentDomain.BaseDirectory;
+            if (!explicitPath && !ModInstallation.ValidFolder(modDir))
+                modDir = ModInstallation.Locate(!apply);
+            if (!ModInstallation.ValidFolder(modDir))
             {
-                using (var picker = new FolderBrowserDialog())
-                {
-                    picker.Description = "请选择征服模组目录（包含 mod.info） / Select the Conquest mod folder containing mod.info.";
-                    picker.ShowNewFolderButton = false;
-                    if (picker.ShowDialog() != DialogResult.OK) return;
-                    modDir = picker.SelectedPath;
-                }
-                if (!Path.GetFileName(modDir).Equals("conquest_horde_alltech", StringComparison.OrdinalIgnoreCase) &&
-                    ModInstallation.WorkshopSteamApps(modDir) == null)
-                {
-                    MessageBox.Show("请选择本模组目录 / Select the Conquest Configurator mod folder.");
-                    return;
-                }
-                if (ModBuilder.FindPak(modDir, "gamelogic.pak") == null || !File.Exists(Path.Combine(modDir, "mod.info")))
-                {
-                    MessageBox.Show("未找到游戏或模组文件 / Game or mod files were not found.");
-                    return;
-                }
+                if (explicitPath) MessageBox.Show("模组目录无效 / Invalid mod folder.");
+                Environment.ExitCode = 1;
+                return;
+            }
+            modDir = new DirectoryInfo(modDir).FullName.TrimEnd(Path.DirectorySeparatorChar);
+            if (apply)
+            {
+                Console.WriteLine(ModBuilder.ApplyAll(modDir, ModInstallation.LoadConfig(modDir)));
+                return;
             }
             Application.Run(new MainForm(modDir));
         }
