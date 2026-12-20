@@ -1,8 +1,20 @@
-﻿# Conquest Configurator for Gates of Hell: Ostfront
+# Conquest Configurator for Gates of Hell: Ostfront
 
 A standalone Windows configuration tool for **Conquest Configurator - Campaign, Equipment and Maps**. The Steam Workshop item supplies the game data and a playable preset. This repository provides the configurator source and Windows download.
 
 [Steam 创意工坊 / Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858269020)
+
+![English and Chinese configurator screenshots](banner.jpg)
+
+## v1.0.6
+
+新战役首次保存后退出游戏。开启己方免费科研时，配置器启动和应用时检查最近的征服存档，经确认后备份并补齐三级防御科技。也可直接在游戏中免费研究。守军数量仍取决于地图与预算。使用 Wunderwaffe 时，每次工坊更新后先重新应用再进入征服。
+
+Exit the game after saving a new campaign. With free research enabled, the tool checks the latest save on startup and apply. Confirm to back up the save and add three defense levels, or research them in game. Guards still depend on the map and budget. With Wunderwaffe, reapply after Workshop updates before loading Conquest.
+
+敌军采购目标为坦克 70%、火炮 10%、步兵 20%。多国混编默认关闭，受游戏可用兵种限制。
+
+Enemy purchase targets are 70% tanks, 10% guns and 20% infantry. Mixed nations are experimental, disabled by default and limited to eligible units.
 
 ## 使用方法
 

@@ -1,4 +1,4 @@
-﻿﻿﻿﻿using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -275,6 +275,11 @@ namespace ConquestModConfigurator
         public double CounterattackScale = 1.5;
         public int SpawnIntervalMs = 400;
         public bool AllTechUnlock = true;
+        public static readonly string[] AiNations = { "ger", "rus", "usa", "eng", "fin" };
+        public bool AiRatioEnabled = true;
+        public int AiTankPercent = 70, AiGunPercent = 10, AiInfantryPercent = 20;
+        public int AiNationMask;
+
         public int UnitBiasMode = 1; // 0=原版均衡, 1=偏中高端, 2=极致重甲精锐
 
         // Player Resources & Resupply
@@ -379,6 +384,11 @@ namespace ConquestModConfigurator
             sb.AppendLine("CounterattackScale=" + CounterattackScale.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("SpawnIntervalMs=" + SpawnIntervalMs.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("AllTechUnlock=" + (AllTechUnlock ? "1" : "0"));
+            sb.AppendLine("AiRatioEnabled=" + (AiRatioEnabled ? "1" : "0"));
+            sb.AppendLine("AiTankPercent=" + AiTankPercent.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("AiGunPercent=" + AiGunPercent.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("AiInfantryPercent=" + AiInfantryPercent.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("AiNationMask=" + AiNationMask.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("UnitBiasMode=" + UnitBiasMode.ToString(CultureInfo.InvariantCulture));
 
             sb.AppendLine("PlayerAllTechUnlock=" + (PlayerAllTechUnlock ? "1" : "0"));
@@ -485,6 +495,11 @@ namespace ConquestModConfigurator
                     case "CounterattackScale": if (TryDouble(val, out d)) cfg.CounterattackScale = Clamp(d, 0.5, 5.0); break;
                     case "SpawnIntervalMs": if (int.TryParse(val, out n)) cfg.SpawnIntervalMs = Math.Max(100, Math.Min(3000, n)); break;
                     case "AllTechUnlock": cfg.AllTechUnlock = (val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase)); break;
+                    case "AiRatioEnabled": cfg.AiRatioEnabled = val != "0"; break;
+                    case "AiTankPercent": if (int.TryParse(val, out n)) cfg.AiTankPercent = Math.Max(0, Math.Min(100, n)); break;
+                    case "AiGunPercent": if (int.TryParse(val, out n)) cfg.AiGunPercent = Math.Max(0, Math.Min(100, n)); break;
+                    case "AiInfantryPercent": if (int.TryParse(val, out n)) cfg.AiInfantryPercent = Math.Max(0, Math.Min(100, n)); break;
+                    case "AiNationMask": if (int.TryParse(val, out n) && n >= 0 && n < (1 << AiNations.Length)) cfg.AiNationMask = n; break;
                     case "UnitBiasMode": if (int.TryParse(val, out n)) cfg.UnitBiasMode = Math.Max(0, Math.Min(2, n)); break;
 
                     case "PlayerAllTechUnlock": cfg.PlayerAllTechUnlock = (val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase)); break;
@@ -523,6 +538,12 @@ namespace ConquestModConfigurator
                     case "PlayerGlobalAcc": if (TryDouble(val, out d)) cfg.PlayerGlobalAcc = Clamp(d, 0.25, MaxRangeAccuracy); break;
                     case "EnemyGlobalAcc": if (TryDouble(val, out d)) cfg.EnemyGlobalAcc = Clamp(d, 0.25, MaxRangeAccuracy); break;
                 }
+            }
+            if (cfg.AiTankPercent + cfg.AiGunPercent + cfg.AiInfantryPercent != 100)
+            {
+                cfg.AiTankPercent = 70;
+                cfg.AiGunPercent = 10;
+                cfg.AiInfantryPercent = 20;
             }
             return cfg;
         }
@@ -634,12 +655,12 @@ namespace ConquestModConfigurator
             finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
 
-        public static string OnApply(IWin32Window owner, string modDir, bool enabled)
+        public static string OnApply(IWin32Window owner, string modDir, bool enabled, bool startup = false)
         {
             if (!enabled) return "";
             try
             {
-                if (Running()) return UiLanguage.Text("\r\n防御科技未写入。退出游戏后再保存并应用。", "\r\nDefense tech was skipped. Exit the game, then save and apply again.");
+                if (Running()) return startup ? "" : UiLanguage.Text("\r\n防御科技未写入。退出游戏后再保存并应用。", "\r\nDefense tech was skipped. Exit the game, then save and apply again.");
                 string optionsPath = GameProfiles.FindOptions(modDir);
                 if (optionsPath == null) return UiLanguage.Text("\r\n未找到游戏用户目录，未修改存档。", "\r\nGame profile unavailable. Saved research was skipped.");
                 var profile = new FileInfo(optionsPath);
@@ -647,12 +668,12 @@ namespace ConquestModConfigurator
                 FileInfo save=null;
                 if (campaign.Exists) foreach(var f in campaign.GetFiles("*.sav"))
                     if (save==null || f.LastWriteTimeUtc>save.LastWriteTimeUtc) save=f;
-                if (save==null) return UiLanguage.Text("\r\n新战役首次存档后，请退出游戏并再次应用，补齐防御科技。", "\r\nCreate a campaign save first. Then exit the game and apply again to add defense tech.");
+                if (save==null) return startup ? "" : UiLanguage.Text("\r\n新战役首次存档后，请退出游戏并再次应用，补齐防御科技。", "\r\nCreate a campaign save first. Then exit the game and apply again to add defense tech.");
                 string status;
                 using(var zip=ZipFile.OpenRead(save.FullName)) status=ReadStatus(zip);
-                if (AddLevels(status)==status) return "\r\n"+save.Name+UiLanguage.Text(" 已有三级防御科技。", " already has defense tech level 3.");
+                if (AddLevels(status)==status) return startup ? "" : "\r\n"+save.Name+UiLanguage.Text(" 已有三级防御科技。", " already has defense tech level 3.");
                 if (MessageBox.Show(owner,UiLanguage.Text("为最近的征服存档「", "Add defense tech levels 1–3 to the latest Conquest save, ")+save.Name+UiLanguage.Text("」补齐 1～3 级防御科技？\r\n", "?\r\n")+
-                    UiLanguage.Text("仅更新这份存档，自动备份原件，不扣科研点。关闭全科技不会移除已获得的科技。\r\n选择“否”只应用 MOD 设置。", "Only this save is updated. It is backed up automatically and no research points are spent. Disabling free research leaves earned tech in place.\r\nSelect No to apply mod settings only."),
+                    UiLanguage.Text("仅更新这份存档，自动备份原件，不扣科研点。关闭全科技不会移除已获得的科技。\r\n选择“否”保留原存档。", "Only this save is updated. It is backed up automatically and no research points are spent. Disabling free research leaves earned tech in place.\r\nSelect No to leave the save unchanged."),
                     UiLanguage.Text("己方解锁全部科技", "Free player research"),MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)
                     return UiLanguage.Text("\r\n已跳过存档更新。", "\r\nSave update skipped.");
                 string path=Upgrade(save.FullName,status,Path.Combine(profile.DirectoryName,"defense-backups"));
@@ -755,6 +776,7 @@ namespace ConquestModConfigurator
             progress(UiLanguage.Text("正在应用征服、科技和补给设置…", "Applying campaign, research and supply settings…"));
             ApplyAllies(modDir,inputs,cfg);
             ApplyBattle(modDir,inputs,cfg);
+            ApplyAiComposition(modDir, inputs, cfg);
 
             // 1. Update duration_*.set (Enemy All Tech Unlock)
             ApplyDurationSets(modDir, cfg.AllTechUnlock);
@@ -1127,7 +1149,7 @@ namespace ConquestModConfigurator
             public readonly StringBuilder Log = new StringBuilder();
             public readonly List<string> Warnings = new List<string>();
             public int Mods, Changed, Unknown;
-            public string Deployment, Waves, Mission;
+            public string Deployment, Waves, Mission, Purchase;
             public bool ReadAllies, HasSwitch, HasButton;
             public Action<string,string,string> Inspect;
             // Game syntax is ASCII. Round-trip legacy comments and UTF-8 bytes unchanged.
@@ -1204,12 +1226,13 @@ namespace ConquestModConfigurator
                     }
                     return;
                 }
-                if (path.Equals(DeploymentFile,StringComparison.OrdinalIgnoreCase) || path.Equals(WavesFile,StringComparison.OrdinalIgnoreCase))
+                if (path.Equals(DeploymentFile,StringComparison.OrdinalIgnoreCase) || path.Equals(WavesFile,StringComparison.OrdinalIgnoreCase) || path.Equals(PurchaseFile,StringComparison.OrdinalIgnoreCase))
                 {
                     using (var reader = new StreamReader(open(),Bytes,false))
                     {
                         if (path.Equals(DeploymentFile,StringComparison.OrdinalIgnoreCase)) Deployment = reader.ReadToEnd();
-                        else Waves = reader.ReadToEnd();
+                        else if (path.Equals(WavesFile,StringComparison.OrdinalIgnoreCase)) Waves = reader.ReadToEnd();
+                        else Purchase = reader.ReadToEnd();
                     }
                     return;
                 }
@@ -1414,7 +1437,7 @@ namespace ConquestModConfigurator
                             foreach(string pack in packs) ReadPak(pack,"map/",key);
                         }
                     }
-                    foreach (string rel in new [] { DeploymentFile, WavesFile, AllyScript, SwitchScript, SwitchButton })
+                    foreach (string rel in new [] { DeploymentFile, WavesFile, PurchaseFile, AllyScript, SwitchScript, SwitchButton })
                     {
                         string file = Path.Combine(dir,"resource",rel);
                         if (File.Exists(file)) ReadFile(rel,key,delegate { return File.OpenRead(file); });
@@ -1678,6 +1701,59 @@ namespace ConquestModConfigurator
             return text.Insert(end,"\r\n" + action);
         }
 
+        // Only the attacker mission starts default_spawns after garrison_end.
+        // setup consumes pending units in forward1..5, excluding linked/inactive units.
+        private static string RecoverAttackGarrison(string mission, double scale)
+        {
+            const string anchor = @"{""dcg2/botdefend/default_spawns""";
+            const string ready = @"{""dcg2/botdefend/garrison_ready""";
+            int start = mission.IndexOf(anchor, StringComparison.Ordinal);
+            if (start < 0 || mission.Contains("[Conquest] garrison check")) return mission;
+            int end = mission.IndexOf(ready, start, StringComparison.Ordinal);
+            if (end < 0) return mission;
+            string section = mission.Substring(start, end - start);
+            if (!section.Contains("dcg2/attack_bot_spawning") || !section.Contains("garrison_end$") ||
+                !section.Contains("Forcing Garrison Ready!") || !section.Contains("_garrison_todo+")) return mission;
+            var timer = Regex.Match(section, @"\{""delay""\s*\{time\s+100\}\s*\}(?=\s*\{""switch""\s*\{""case""\s*\{condition\s*\{type trigger\}\s*\{name ""dcg2/botdefend/garrison_ready""\})");
+            if (!timer.Success) return mission;
+
+            var zones = new StringBuilder();
+            for (int i = 1; i <= 5; i++)
+            {
+                string zone = "{zone \"forward" + i + "\"}";
+                if (!mission.Contains(zone)) return mission;
+                zones.Append("{zone ").Append(zone).Append("}");
+            }
+            const string prefix = @"{group
+                {select {tag {tag ""_garrison_todo+""}}}
+                {include {zone {zone ""gamezone""}}";
+            const string exclude = @"{exclude {state {state user_control}} {tag {tag user_ai}}";
+            string selector = @"{selector {source advanced} {ignore_captured_by_user 0}
+                " + prefix + " {state {state operatable}}} " + exclude + zones + "}}" +
+                prefix + " {state {state \"operatable inactive\"}}} " + exclude + "}}" +
+                prefix + " {state {state \"operatable linked\"}}} " + exclude + "}}}";
+            int first = Math.Min(60, 25 + (int)Math.Ceiling(5 * scale));
+            var actions = new StringBuilder();
+            int elapsed = 0;
+            foreach (int seconds in new[] { first, 70 })
+            {
+                actions.Append("{\"delay\" {time ").Append(seconds - elapsed).AppendLine("}}");
+                elapsed = seconds;
+                actions.AppendLine(@"{""if"" {condition {type event} {id ""dcg2/attack_bot_spawning""}}
+                    {""if"" {condition {type cmp_i} {var ""garrison_ready$""} {op ""==""} {value 0}}
+                        {""con"" {text ""[Conquest] garrison check +" + seconds + @"s""}}
+                        {""if"" {condition {type entities} " + selector + @" {count {op "">""} {value 0}}}
+                            {""con"" {text ""[Conquest] garrison pending outside setup or inactive/linked: hold in place""}}
+                            {""entity_state"" " + selector + @" {tag_add ""+garrisoned""} {tag_remove ""_garrison_todo+""}}
+                        }
+                    }
+                }");
+            }
+            actions.Append("{\"delay\" {time ").Append(100 - elapsed).Append("}}");
+            return mission.Remove(start + timer.Index, timer.Length).Insert(start + timer.Index, actions.ToString());
+        }
+
+
         private static void ApplyAllies(string dir, GunScan scan, ModConfig cfg)
         {
             string file = Path.Combine(dir,"resource",AllyScript);
@@ -1687,10 +1763,18 @@ namespace ConquestModConfigurator
                 if (owned) File.Delete(file);
                 return;
             }
+            if (cfg.AllyRank == 0 && cfg.AllyTanks == 0 &&
+                ((File.Exists(file) && !owned) || scan.Mission == null || scan.Mission.Contains(AllyMarker) || scan.Mission.Contains("\0")))
+            {
+                scan.Warnings.Add(UiLanguage.Text("已跳过不兼容的守军脚本。", "Skipped incompatible garrison script."));
+                return;
+            }
             if (File.Exists(file) && !owned) throw new IOException(UiLanguage.Text("已有自定义 dcg_script.inc，未覆盖。", "Kept existing custom dcg_script.inc."));
             if (scan.Mission == null || scan.Mission.Contains(AllyMarker) || scan.Mission.Contains("\0"))
                 throw new InvalidDataException(UiLanguage.Text("未找到兼容的征服任务脚本。", "No compatible Conquest mission script found."));
-            string text=scan.Mission;
+            string text = RecoverAttackGarrison(scan.Mission, cfg.EnemyGarrisonScale);
+            if (text == scan.Mission && cfg.EnemyGarrisonScale > 1)
+                scan.Warnings.Add(UiLanguage.Text("当前地图脚本不支持守军部署检查。", "Garrison checks unavailable for this mission script."));
             const string guard = @"\{var\s+""user_is_defender\$""\}\s*\{op\s+""==""\}\s*\{value\s+1\}\s*\}";
             if (cfg.AllyRank > 0)
             {
@@ -1734,6 +1818,159 @@ namespace ConquestModConfigurator
             }
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             File.WriteAllText(file,AllyMarker+"\r\n"+text,GunScan.Bytes);
+        }
+
+        private const string AiMixLua = @"local mixCounts = { tank = 0, gun = 0, infantry = 0 }
+local mixTotal = 0
+local mixKinds = { ""tank"", ""gun"", ""infantry"" }
+local foreignUnits = nil
+local foreignRejected = {}
+local foreignReported = {}
+
+local function MixKind(unit)
+    local platform = ConquestPurchaseScoring.GetPlatformLabel(unit)
+    if platform == ""Tank"" then return ""tank"" end
+    if platform == ""Cannon"" then return ""gun"" end
+    if platform == ""SPG"" then
+        if ConquestPurchaseScoring.UnitHasTag(unit, ""IndirectFire"")
+            or ConquestPurchaseScoring.UnitHasTag(unit, ""Howitzer"")
+            or ConquestPurchaseScoring.UnitHasTag(unit, ""Artillery"") then return ""gun"" end
+        return ""tank""
+    end
+    if platform == ""InfantrySquad"" or platform == ""InfantrySingle"" then return ""infantry"" end
+    return nil
+end
+
+local function AddForeignCandidates(candidates, seen)
+    if #mixNations == 0 then return end
+    if not foreignUnits then
+        foreignUnits = {}
+        for _, nation in ipairs(mixNations) do
+            if nation ~= BotApi.Instance.army then
+                local module = ""/script/multiplayer/units/"" .. nation .. ""/conquest."" .. nation
+                if module_exists(module) then
+                    local loaded, err = pcall(require, module)
+                    if not loaded then print(""[Conquest AI mix] foreign module failed"", nation, tostring(err)) end
+                    for _, group in ipairs(loaded and Purchases[""conquest."" .. nation] or {}) do
+                        for _, entry in ipairs(group.Units or {}) do
+                            if type(entry.unit) == ""string"" and MixKind(entry) then
+                                table.insert(foreignUnits, { nation = nation, entry = entry })
+                            end
+                        end
+                    end
+                else
+                    print(""[Conquest AI mix] foreign module missing"", nation)
+                end
+            end
+        end
+    end
+    local checked, available = 0, 0
+    for _, source in ipairs(foreignUnits) do
+        local unit = source.entry.unit
+        if not seen[unit] and not foreignRejected[unit] then
+            checked = checked + 1
+            if BotApi.Commands:IsUnitAvailable(unit) then
+                available = available + 1
+                seen[unit] = true
+                table.insert(candidates, source.entry)
+                foreignReported[source.entry] = source.nation
+            end
+        end
+    end
+    if not foreignReported.probed then
+        foreignReported.probed = true
+        print(""[Conquest AI mix] cross-nation candidates available"", available, ""checked"", checked, ""army"", BotApi.Instance.army)
+    end
+end
+
+local function MixCandidates(candidates)
+    local pools = { tank = {}, gun = {}, infantry = {} }
+    for _, unit in ipairs(candidates) do
+        local kind = MixKind(unit)
+        if kind then table.insert(pools[kind], unit) end
+    end
+    local best, deficit
+    for _, kind in ipairs(mixKinds) do
+        if mixTargets[kind] > 0 and #pools[kind] > 0 then
+            local gap = (mixTotal + 1) * mixTargets[kind] - 100 * mixCounts[kind]
+            if not best or gap > deficit then best, deficit = kind, gap end
+        end
+    end
+    return best and pools[best] or candidates
+end
+
+";
+        private const string PurchaseFile = "script/multiplayer/modes/conquest/purchase.lua";
+        private const string PurchaseMarker = "-- Generated by ConquestModConfigurator - AI composition";
+
+        private static void ApplyAiComposition(string modDir, GunScan scan, ModConfig cfg)
+        {
+            var path = Path.Combine(modDir, "resource", PurchaseFile);
+            string source = scan.Purchase;
+            // Preserve a user-authored override in the target itself.
+            if (File.Exists(path) && !File.ReadAllText(path, GunScan.Bytes).StartsWith(PurchaseMarker, StringComparison.Ordinal))
+            {
+                scan.Warnings.Add(UiLanguage.Text("已保留自定义采购脚本，跳过 AI 兵种比例与混编。", "Preserved the custom purchase script. AI composition and nation mixing were skipped."));
+                return;
+            }
+            if (!cfg.AiRatioEnabled && cfg.AiNationMask == 0)
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
+            const string choose = "local selectedUnit = ConquestPurchaseScoring.SelectUnitForCurrentPlan(unitsToSpawn)";
+            const string candidates = "if #unitsToSpawn == 0 then";
+            const string pick = "ConquestState.pendingPurchaseUnit = selectedUnit";
+            const string spawn = "if not BotApi.Commands:SpawnAt(unit, maxSquadSize, spawnPointIndex) then";
+            const string commit = "CommitGarrisonSpawnPointIndex(placementClass)";
+            if (source == null || source.Contains(PurchaseMarker) || !source.Contains(choose) ||
+                !source.Contains(candidates) || !source.Contains(pick) || !source.Contains(spawn) ||
+                !source.Contains("\t\t" + commit))
+            {
+                if (File.Exists(path)) File.Delete(path);
+                scan.Warnings.Add(UiLanguage.Text("当前采购脚本与 AI 兵种配置不兼容。", "The active purchase script is incompatible with AI composition."));
+                return;
+            }
+            var nations = new List<string>();
+            for (int i = 0; i < ModConfig.AiNations.Length; i++)
+                if ((cfg.AiNationMask & (1 << i)) != 0) nations.Add("\"" + ModConfig.AiNations[i] + "\"");
+            string settings = string.Format(CultureInfo.InvariantCulture,
+                "local mixTargets = {{ tank = {0}, gun = {1}, infantry = {2} }}\nlocal mixNations = {{ {3} }}\n",
+                cfg.AiTankPercent, cfg.AiGunPercent, cfg.AiInfantryPercent, string.Join(", ", nations.ToArray()));
+            source = source.Replace(candidates, @"local seen = {}
+    for _, unit in ipairs(unitsToSpawn) do seen[unit.unit] = true end
+    AddForeignCandidates(unitsToSpawn, seen)
+    " + candidates);
+            if (cfg.AiRatioEnabled)
+                source = source.Replace(choose, "local selectedUnit = ConquestPurchaseScoring.SelectUnitForCurrentPlan(MixCandidates(unitsToSpawn))");
+            source = source.Replace(spawn, @"local selected = ConquestState.pendingPurchaseUnit
+    local foreign = foreignReported[selected]
+    if not BotApi.Commands:SpawnAt(unit, maxSquadSize, spawnPointIndex) then
+        if foreign and selected then
+            foreignRejected[selected.unit] = true
+            print(""[Conquest AI mix] cross-nation spawn refused"", foreign, selected.unit)
+        end");
+            const string success = "\tif isGarrisonSpawn then";
+            int afterSpawn = source.IndexOf("ConquestWaves.OnSpawnRefused(unit)", StringComparison.Ordinal);
+            int record = afterSpawn < 0 ? -1 : source.IndexOf(success, afterSpawn, StringComparison.Ordinal);
+            if (record < 0)
+            {
+                scan.Warnings.Add(UiLanguage.Text("未识别采购成功入口，已跳过 AI 兵种配置。", "Could not identify the successful purchase hook. AI composition was skipped."));
+                return;
+            }
+            source = source.Insert(record, @"    local kind = MixKind(selected)
+    if kind then
+        mixCounts[kind] = mixCounts[kind] + 1
+        mixTotal = mixTotal + 1
+        if mixTotal % 10 == 0 then
+            print(""[Conquest AI mix] purchases"", mixTotal, ""tanks"", mixCounts.tank, ""guns"", mixCounts.gun, ""infantry"", mixCounts.infantry)
+        end
+    end
+    if foreign then print(""[Conquest AI mix] cross-nation spawn accepted"", foreign, selected.unit) end
+
+");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, PurchaseMarker + "\n" + settings + AiMixLua + "\n" + source, GunScan.Bytes);
         }
 
         private const string DeploymentFile = "set/multiplayer/games/campaign_capture_the_flag.set";
@@ -1985,7 +2222,7 @@ function ConquestWaves.UpdatePurchasePhase()
 
         private static GunScan ScanInputs(string modDir, string pakPath, ModConfig cfg)
         {
-            var scan = new GunScan { ScanArmor = cfg.ArmorEnabled(0) || ModInstallation.LoadConfig(modDir).ArmorEnabled(0), ScanWeather = cfg.DisableMapHaze, ReadAllies = cfg.AllyRank > 0 || cfg.AllyTanks > 0 };
+            var scan = new GunScan { ScanArmor = cfg.ArmorEnabled(0) || ModInstallation.LoadConfig(modDir).ArmorEnabled(0), ScanWeather = cfg.DisableMapHaze, ReadAllies = cfg.AllyRank > 0 || cfg.AllyTanks > 0 || cfg.EnemyGarrisonScale > 1 };
             if (scan.ReadAllies)
                 scan.ReadPak(Path.Combine(Path.GetDirectoryName(pakPath),"map","multi.pak"),"map/","base");
             if (scan.ScanArmor)
@@ -3058,11 +3295,95 @@ function ConquestWaves.UpdatePurchasePhase()
                         UiLanguage.Text("当前启用的 MOD 与上次应用记录不一致。现在按加载顺序重新扫描并应用当前配置吗？\r\n停用其他 MOD 后也需要重新应用，以清理旧覆盖。",
                         "The active mods differ from the last application. Rescan in load order and apply the current settings now?\r\nReapply after disabling mods to remove old overrides."),
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    {
                         ApplySettings(false);
+                        return;
+                    }
+                    string notice = DefenseResearch.OnApply(this, _modDir, chkPlayerAllTech.Checked, true);
+                    if (!String.IsNullOrWhiteSpace(notice)) lblStatus.Text = notice.Trim();
                 }
                 catch (IOException ex) { lblStatus.Text = ex.Message; }
                 catch (UnauthorizedAccessException ex) { lblStatus.Text = ex.Message; }
             };
+        }
+
+        private bool aiRatioEnabled;
+        private int aiTankPercent, aiGunPercent, aiInfantryPercent, aiNationMask;
+
+        private void EditAiRatio()
+        {
+            using (var dialog = new Form {
+                Text = UiLanguage.Text("敌军兵种比例", "Enemy unit proportions"),
+                ClientSize = new Size(420, 244), StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
+            })
+            {
+                var enabled = new CheckBox { Bounds = new Rectangle(16, 12, 380, 25), Checked = aiRatioEnabled,
+                    Text = UiLanguage.Text("按比例分配敌军单位", "Apply custom unit proportions") };
+                dialog.Controls.Add(enabled);
+                string[] names = { UiLanguage.Text("坦克与坦克歼击车", "Tanks and tank destroyers"),
+                    UiLanguage.Text("火炮", "Artillery"), UiLanguage.Text("步兵", "Infantry") };
+                int[] values = { aiTankPercent, aiGunPercent, aiInfantryPercent };
+                var inputs = new NumericUpDown[values.Length];
+                for (int i = 0; i < values.Length; i++)
+                {
+                    int y = 46 + 33 * i;
+                    dialog.Controls.Add(new Label { Text = names[i], Bounds = new Rectangle(16, y + 3, 266, 24) });
+                    inputs[i] = new NumericUpDown { Minimum = 0, Maximum = 100, Value = values[i],
+                        Bounds = new Rectangle(294, y, 80, 25), Enabled = enabled.Checked };
+                    dialog.Controls.Add(inputs[i]);
+                    dialog.Controls.Add(new Label { Text = "%", Bounds = new Rectangle(378, y + 3, 26, 24) });
+                }
+                enabled.CheckedChanged += delegate { foreach (var input in inputs) input.Enabled = enabled.Checked; };
+                dialog.Controls.Add(new Label { Bounds = new Rectangle(16, 149, 388, 47),
+                    Text = UiLanguage.Text("三项合计 100%。按成功增援次数累计，兵种不可用时其他单位可补位。",
+                        "Total must be 100%. Shares count successful purchases, with other units filling gaps.") });
+                var ok = new Button { Text = UiLanguage.Text("确定", "OK"), Bounds = new Rectangle(310, 201, 94, 29) };
+                dialog.AcceptButton = ok;
+                dialog.Controls.Add(ok);
+                ok.Click += delegate {
+                    int tank = (int)inputs[0].Value, gun = (int)inputs[1].Value, infantry = (int)inputs[2].Value;
+                    if (enabled.Checked && tank + gun + infantry != 100)
+                    {
+                        MessageBox.Show(dialog, UiLanguage.Text("三项合计必须等于 100%。", "The three shares must total 100%."));
+                        return;
+                    }
+                    aiRatioEnabled = enabled.Checked;
+                    if (tank + gun + infantry == 100)
+                    {
+                        aiTankPercent = tank;
+                        aiGunPercent = gun;
+                        aiInfantryPercent = infantry;
+                    }
+                    dialog.DialogResult = DialogResult.OK;
+                };
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private void EditAiNations()
+        {
+            using (var dialog = new Form {
+                Text = UiLanguage.Text("多国混编（实验）", "Mixed nations (experimental)"),
+                ClientSize = new Size(420, 267), StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
+            })
+            {
+                string[] labels = UiLanguage.English ? new[] { "Germany", "USSR", "USA", "United Kingdom", "Finland" } :
+                    new[] { "德国", "苏联", "美国", "英国", "芬兰" };
+                var choices = new CheckedListBox { CheckOnClick = true, Bounds = new Rectangle(16, 18, 388, 142) };
+                for (int i = 0; i < labels.Length; i++) choices.Items.Add(labels[i], (aiNationMask & (1 << i)) != 0);
+                var ok = new Button { Text = UiLanguage.Text("确定", "OK"), Bounds = new Rectangle(310, 222, 94, 29), DialogResult = DialogResult.OK };
+                dialog.AcceptButton = ok;
+                dialog.Controls.Add(choices);
+                dialog.Controls.Add(ok);
+                dialog.Controls.Add(new Label { Bounds = new Rectangle(16, 163, 385, 52),
+                    Text = UiLanguage.Text("勾选额外兵源。游戏判定可用的单位才进入候选，生成结果写入战斗日志。",
+                        "Select extra nations. Only units accepted by the availability check are considered. Spawn results are logged.") });
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                aiNationMask = 0;
+                foreach (int i in choices.CheckedIndices) aiNationMask |= 1 << i;
+            }
         }
 
         private void BuildUI()
@@ -3118,7 +3439,7 @@ function ConquestWaves.UpdatePurchasePhase()
 
             chkPlayerAllTech = new CheckBox
             {
-                Text = UiLanguage.Text("己方解锁全部科技（免费科研，应用时检查存档防御科技）", "Free player research and defense tech check"),
+                Text = UiLanguage.Text("己方免费科研（启动和应用时检查存档防御科技）", "Free player research and defense tech check"),
                 Location = new Point(16, 22),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(145, 225, 165)
@@ -3341,8 +3662,16 @@ function ConquestWaves.UpdatePurchasePhase()
                 Text=UiLanguage.Text("两项均独立计算，1 倍为原版规模。卡顿时可降至 0.5 倍。\r\n实际数量还取决于难度、据点数和参战兵力。", "1× is the base scale. Use 0.5× for fewer units.\r\nDifficulty, objectives and deployed forces affect counts.") });
             y=152;
             enemyLimit=AddNumRow(limits,UiLanguage.Text("攻防通用 · 敌军总上限（0 不限）", "Enemy battle cap (0 = unlimited)"),0,999999,1,0,ref y);
-            limits.Controls.Add(new Label { Location=new Point(16,193),Size=new Size(380,64),ForeColor=muted,
+            limits.Controls.Add(new Label { Location=new Point(16,191),Size=new Size(380,39),ForeColor=muted,
                 Text=UiLanguage.Text("每个敌军 AI 按成功增援次数累计，小队或载具计 1 次。\r\n阵亡不返还名额。敌军资金、指挥点和失败重试仍跟随上方敌军进攻兵力倍率。", "Each successful squad or vehicle reinforcement counts once. Losses do not refund it.\r\nAI funds, command points and retries follow enemy attack strength.") });
+            var ratio = new Button { Text = UiLanguage.Text("敌军兵种比例", "Enemy unit proportions"),
+                Bounds = new Rectangle(16, 231, 185, 27) };
+            ratio.Click += delegate { EditAiRatio(); };
+            limits.Controls.Add(ratio);
+            var nations = new Button { Text = UiLanguage.Text("多国混编（实验）", "Mixed nations (experimental)"),
+                Bounds = new Rectangle(210, 231, 185, 27) };
+            nations.Click += delegate { EditAiNations(); };
+            limits.Controls.Add(nations);
             y=32;
             defenseMinutes=AddNumRow(defense,UiLanguage.Text("防守部署时间（分钟）", "Defense deployment time (min)"),1,180,1,0,ref y);
             foreach(int value in new [] { 5, 15, 30, 60 })
@@ -3626,6 +3955,11 @@ function ConquestWaves.UpdatePurchasePhase()
             numSpawnIntervalMs.Value = cfg.SpawnIntervalMs;
             chkAllTech.Checked = cfg.AllTechUnlock;
             cmbUnitBias.SelectedIndex = cfg.UnitBiasMode;
+            aiRatioEnabled = cfg.AiRatioEnabled;
+            aiTankPercent = cfg.AiTankPercent;
+            aiGunPercent = cfg.AiGunPercent;
+            aiInfantryPercent = cfg.AiInfantryPercent;
+            aiNationMask = cfg.AiNationMask;
 
             chkPlayerAllTech.Checked = cfg.PlayerAllTechUnlock;
             cmbVeteranCap.SelectedIndex = cfg.VeteranCap - 8;
@@ -3701,6 +4035,11 @@ function ConquestWaves.UpdatePurchasePhase()
                 SpawnIntervalMs = (int)numSpawnIntervalMs.Value,
                 AllTechUnlock = chkAllTech.Checked,
                 UnitBiasMode = cmbUnitBias.SelectedIndex,
+                AiRatioEnabled = aiRatioEnabled,
+                AiTankPercent = aiTankPercent,
+                AiGunPercent = aiGunPercent,
+                AiInfantryPercent = aiInfantryPercent,
+                AiNationMask = aiNationMask,
 
                 PlayerAllTechUnlock = chkPlayerAllTech.Checked,
                 VeteranCap = 8 + cmbVeteranCap.SelectedIndex,
