@@ -275,7 +275,27 @@ namespace ConquestModConfigurator
         public double CounterattackScale = 1.5;
         public int SpawnIntervalMs = 400;
         public bool AllTechUnlock = true;
-        public static readonly string[] AiNations = { "ger", "rus", "usa", "eng", "fin" };
+        public static readonly string[] AiNations = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf" };
+        public static string[] Members(string id)
+        {
+            switch (id.ToLowerInvariant())
+            {
+                case "allies": return new[] { "rus", "uk", "usaf" };
+                case "axis": return new[] { "ger", "ita", "jap" };
+                case "ost": return new[] { "ger", "hun" };
+                case "gerita": return new[] { "ger", "ita" };
+                case "itahun": return new[] { "ita", "hun" };
+                case "frabri": return new[] { "fra", "uk" };
+                case "usuk": return new[] { "usaf", "uk" };
+                case "enus": return new[] { "eng", "usa" };
+                default: return new[] { id };
+            }
+        }
+        public static bool Includes(string id, string nation)
+        {
+            return id.Equals(nation, StringComparison.OrdinalIgnoreCase) ||
+                Array.Exists(Members(id), code => code.Equals(nation, StringComparison.OrdinalIgnoreCase));
+        }
         public bool AiRatioEnabled = true;
         public int AiTankPercent = 70, AiGunPercent = 10, AiInfantryPercent = 20;
         public int AiNationMask;
@@ -327,8 +347,8 @@ namespace ConquestModConfigurator
 
         public double Scale(bool split, string nation, double player, double enemy)
         {
-            if (!split || nation.Equals(PlayerNation, StringComparison.OrdinalIgnoreCase)) return player;
-            return nation.Equals(EnemyNation, StringComparison.OrdinalIgnoreCase) ? enemy : 1.0;
+            if (!split || Includes(PlayerNation, nation)) return player;
+            return Includes(EnemyNation, nation) ? enemy : 1.0;
         }
         public string PlayerNation = "ger";
         public string EnemyNation = "rus";
@@ -361,7 +381,7 @@ namespace ConquestModConfigurator
         public int NoSpreadMode; // 0 off, 1 selected player nation, 2 all
         public bool NoSpread(string nation)
         {
-            return NoSpreadMode == 2 || (NoSpreadMode == 1 && nation.Equals(PlayerNation, StringComparison.OrdinalIgnoreCase));
+            return NoSpreadMode == 2 || (NoSpreadMode == 1 && Includes(PlayerNation, nation));
         }
         public double PlayerGlobalAcc = 1.0;
         public double EnemyGlobalAcc = 1.0;
@@ -570,7 +590,7 @@ namespace ConquestModConfigurator
         {
             if (!Regex.IsMatch(status, @"^\s*\{saveinfo\s+\{version\s+9\}") ||
                 !Regex.IsMatch(status, @"(?m)^\s*\{mods\s+[^{}]*""(?:conquest_horde_alltech|(?:mod_)?3857143186|(?:mod_)?3858269020)(?::\d+)?""[^{}]*\}") ||
-                !Regex.IsMatch(status, @"(?m)^\s*\{army\s+(ger|rus|fin|eng|usa)\}"))
+                !Regex.IsMatch(status, @"(?m)^\s*\{army\s+(ger|rus|fin|eng|usa|uk|usaf|fra|hun|ita|jap|pol|allies|axis|ost|gerita|itahun|frabri|usuk|enus)\}"))
                 throw new InvalidDataException(UiLanguage.Text("仅支持使用本 MOD、已知阵营的第 9 版征服存档。", "Only version 9 Conquest saves using this mod and a supported nation are accepted."));
             var map = Regex.Match(status, @"(?m)^[ \t]*\{mapPoints\b");
             var groups = ListBlock.Matches(status);
@@ -773,6 +793,15 @@ namespace ConquestModConfigurator
             if (progress == null) progress = delegate { };
             progress(UiLanguage.Text("正在扫描游戏资源和已启用的 MOD…", "Scanning game archives and active mods…"));
             var inputs = ScanInputs(modDir,gameLogicPak,cfg);
+            // The game can temporarily clear the mod list while changing mods.
+            // Do not replace a prepared compatibility setup with stock definitions.
+            string previousScan = Path.Combine(modDir, "mod_scan.log");
+            if (!inputs.Order.Exists(key => ModInstallation.IsThisMod(modDir, key)) &&
+                File.Exists(previousScan) && Array.Exists(File.ReadAllLines(previousScan),
+                    line => line.StartsWith("ActiveMods-v2 ", StringComparison.Ordinal) && line.Contains("|")))
+                throw new InvalidOperationException(UiLanguage.Text(
+                    "加载列表中没有本 MOD，已保留之前的兼容配置。请在游戏中启用所需模组和本 MOD，应用后退出游戏，再打开配置器。",
+                    "This mod is missing from the load order. Previous compatibility settings were preserved. Enable your mods and this mod, apply in game, exit, then reopen the configurator."));
             progress(UiLanguage.Text("正在应用征服、科技和补给设置…", "Applying campaign, research and supply settings…"));
             ApplyAllies(modDir,inputs,cfg);
             ApplyBattle(modDir,inputs,cfg);
@@ -788,7 +817,8 @@ namespace ConquestModConfigurator
             ApplyPlayerResources(modDir, gameLogicPak, cfg);
 
             // 4. Update properties/resupply.inc (Ammo Truck Radius & Unlimited Ammo)
-            ApplyResupplyConfig(modDir, propertiesPak, cfg);
+            ApplyResupplyConfig(modDir, propertiesPak, cfg, inputs);
+            SyncPacific(modDir, inputs);
 
             // 5. Update runtime_config.lua (Conquest AI scale, waves, interval, bias)
             ApplyRuntimeConfig(modDir, gameLogicPak, cfg);
@@ -856,30 +886,43 @@ namespace ConquestModConfigurator
         private static void ApplyPlayerResearch(string modDir, GunScan inputs, bool unlockAll)
         {
             string dir = Path.Combine(modDir, "resource", "set", "dynamic_campaign");
-            string[] nations = new string[] { "ger", "rus", "fin", "usa", "eng" };
-
-            if (!unlockAll)
-            {
-                foreach (string n in nations)
-                {
-                    string p = Path.Combine(dir, "unit_research_" + n + ".set");
-                    if (File.Exists(p)) File.Delete(p);
-                }
-                return;
-            }
-
+            const string marker = "; ConquestConfigurator research ";
             Directory.CreateDirectory(dir);
-            foreach (string n in nations)
+            var generated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in Directory.GetFiles(dir, "unit_research_*.*"))
             {
-                string file = "unit_research_" + n + ".set";
-                string txt;
-                if (!inputs.Research.TryGetValue("set/dynamic_campaign/" + file, out txt)) continue;
-                txt = Regex.Replace(txt, @"requires\s+""[^""]*""", "requires \"\"");
-                txt = Regex.Replace(txt, @"\bcosts\s+\d+", "costs 0");
-                File.WriteAllText(Path.Combine(dir, file), txt, GunScan.Bytes);
+                string content = File.ReadAllText(file, GunScan.Bytes);
+                if (!content.StartsWith(marker, StringComparison.Ordinal)) continue;
+                int pos = content.IndexOf('\n');
+                if (pos >= 0 && content.Substring(0, pos).TrimEnd('\r') ==
+                    marker + Fingerprint(GunScan.Bytes.GetBytes(content.Substring(pos+1))))
+                    generated.Add(file);
             }
+            foreach (var pair in inputs.Research)
+            {
+                string name = Path.GetFileName(pair.Key);
+                string dest = Path.Combine(dir, name);
+                bool legacy = Regex.IsMatch(name, @"^unit_research_(ger|rus|fin|usa|eng)\.set$", RegexOptions.IgnoreCase);
+                if (!legacy && File.Exists(dest) && !generated.Contains(dest))
+                {
+                    inputs.Warnings.Add(UiLanguage.Text("保留自定义科技文件 ", "Preserved custom research file ") + name);
+                    continue;
+                }
+                if (!unlockAll)
+                {
+                    if (legacy && File.Exists(dest)) File.Delete(dest);
+                    continue;
+                }
+                string txt = Regex.Replace(pair.Value, @";[^\r\n]*|\brequires\s+""[^""\r\n]*""|\bcosts\s+\d+", m =>
+                    m.Value.StartsWith(";") ? m.Value : m.Value.StartsWith("requires", StringComparison.OrdinalIgnoreCase)
+                    ? "requires \"\"" : "costs 0", RegexOptions.IgnoreCase);
+                if (!legacy && txt == pair.Value) continue;
+                if (!legacy) txt = marker + Fingerprint(GunScan.Bytes.GetBytes(txt)) + "\r\n" + txt;
+                File.WriteAllText(dest, txt, GunScan.Bytes);
+                generated.Remove(dest);
+            }
+            foreach (string stale in generated) File.Delete(stale);
         }
-
         private static void ApplyPlayerResources(string modDir, string pakPath, ModConfig cfg)
         {
             string dir = Path.Combine(modDir, "resource", "set", "dynamic_campaign");
@@ -966,7 +1009,25 @@ namespace ConquestModConfigurator
             return txt;
         }
 
-        private static void ApplyResupplyConfig(string modDir, string propertiesPak, ModConfig cfg)
+        private static void SyncPacific(string dir, GunScan scan)
+        {
+            string path = Path.Combine(dir, "resource", "set", "dynamic_campaign", "map_points.set");
+            if (!File.Exists(path)) return;
+            string original = File.ReadAllText(path, GunScan.Bytes);
+            const string start = "; ConquestConfigurator Pacific begin";
+            const string end = "; ConquestConfigurator Pacific end";
+            string text = Regex.Replace(original, @"(?ms)^" + start + @".*?^" + end + @"\r?\n", "");
+            if (scan.MapPoints != null && !Regex.IsMatch(text, @"(?m)^\s*\{Pacific\b"))
+            {
+                Match region = Regex.Match(scan.MapPoints, @"(?ms)^\t\{Pacific\s+\{Maps\s+(?:\{""[^""{}]+""\}\s*)+\}\s*\}");
+                Match position = Regex.Match(text, @"(?m)^\}\s*\{Duration\b");
+                if (region.Success && position.Success)
+                    text = text.Insert(position.Index, start + "\r\n" + region.Value + "\r\n" + end + "\r\n");
+            }
+            if (original != text) File.WriteAllText(path, text, GunScan.Bytes);
+        }
+
+        private static void ApplyResupplyConfig(string modDir, string propertiesPak, ModConfig cfg, GunScan scan)
         {
             string dstDir = Path.Combine(modDir, "resource", "properties");
             string dstPath = Path.Combine(dstDir, "resupply.inc");
@@ -977,13 +1038,14 @@ namespace ConquestModConfigurator
                 return;
             }
 
-            if (propertiesPak == null)
+            if (propertiesPak == null && scan.Supply == null)
             {
                 throw new FileNotFoundException(UiLanguage.Text("未找到游戏原版 resource\\properties.pak，无法应用弹药车补给配置。", "Could not find resource\\properties.pak for supply settings."));
             }
 
             string txt;
-            using (ZipArchive zip = ZipFile.OpenRead(propertiesPak))
+            if (scan.Supply != null) txt = scan.Supply;
+            else using (ZipArchive zip = ZipFile.OpenRead(propertiesPak))
             {
                 ZipArchiveEntry entry = zip.GetEntry("properties/resupply.inc");
                 if (entry == null) throw new Exception(UiLanguage.Text("properties.pak 中缺少 properties/resupply.inc", "properties.pak is missing properties/resupply.inc."));
@@ -1003,7 +1065,7 @@ namespace ConquestModConfigurator
             }
 
             Directory.CreateDirectory(dstDir);
-            File.WriteAllText(dstPath, txt, Utf8NoBom);
+            File.WriteAllText(dstPath, txt, scan.Supply == null ? Utf8NoBom : GunScan.Bytes);
         }
 
         private static void ApplyRuntimeConfig(string modDir, string pakPath, ModConfig cfg)
@@ -1195,12 +1257,22 @@ namespace ConquestModConfigurator
             public readonly Dictionary<string,string> Vehicles = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             public readonly Dictionary<string,string> VehicleSource = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             private const string VehicleRoot = "entity/-vehicle/";
-            public string VisionFields, VisionSource;
+            public string VisionFields, VisionSource, Supply, MapPoints;
             private const string Prefix = "set/stuff/gun/";
 
             private void ReadFile(string path, string source, Func<Stream> open)
             {
                 path = path.Replace('\\', '/').TrimStart('/');
+                if (source != "base" && (path.Equals("properties/resupply.inc", StringComparison.OrdinalIgnoreCase) ||
+                    path.Equals("set/dynamic_campaign/map_points.set", StringComparison.OrdinalIgnoreCase)))
+                {
+                    using (var reader = new StreamReader(open(), Bytes, false))
+                    {
+                        if (path.EndsWith(".inc", StringComparison.OrdinalIgnoreCase)) Supply = reader.ReadToEnd();
+                        else MapPoints = reader.ReadToEnd();
+                    }
+                    return;
+                }
                 if (ScanWeather && path.StartsWith(WeatherPrefix, StringComparison.OrdinalIgnoreCase) &&
                     path.EndsWith(".set", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1238,7 +1310,7 @@ namespace ConquestModConfigurator
                 }
                 string name;
                 if (path.StartsWith("set/dynamic_campaign/unit_research_", StringComparison.OrdinalIgnoreCase) &&
-                    Regex.IsMatch(path, @"_(ger|rus|fin|usa|eng)\.set$", RegexOptions.IgnoreCase))
+                    Regex.IsMatch(path, @"^set/dynamic_campaign/unit_research_[a-z0-9_]+\.(set|inc)$", RegexOptions.IgnoreCase))
                 {
                     using (var reader = new StreamReader(open(), Bytes, false))
                         Research[path] = reader.ReadToEnd();
@@ -1340,7 +1412,7 @@ namespace ConquestModConfigurator
                 }
                 if (prefix == "set/dynamic_campaign/")
                 {
-                    foreach (string file in Directory.GetFiles(dir, "unit_research_*.set"))
+                    foreach (string file in Directory.GetFiles(dir, "unit_research_*.*"))
                         ReadFile(prefix + Path.GetFileName(file), source, delegate { return File.OpenRead(file); });
                     return;
                 }
@@ -1426,6 +1498,11 @@ namespace ConquestModConfigurator
                     Mods++;
                     if (Inspect != null) { Inspect(key,dir,title); continue; }
                     ReadDirectory(Path.Combine(dir, "resource"), "", key);
+                    foreach (string relative in new[] { "properties/resupply.inc", "set/dynamic_campaign/map_points.set" })
+                    {
+                        string loose = Path.Combine(dir, "resource", relative);
+                        if (File.Exists(loose)) ReadFile(relative, key, delegate { return File.OpenRead(loose); });
+                    }
                     ReadLooseWeather(Path.Combine(dir, "resource"), key);
                     if (ReadAllies)
                     {
@@ -1497,8 +1574,13 @@ namespace ConquestModConfigurator
             {
                 case "germany": case "ger": return "ger";
                 case "ussr": case "russia": case "rus": return "rus";
-                case "eng": case "britain": case "uk": return "eng";
-                case "usa": return "usa";
+                case "eng": return "eng"; case "britain": case "uk": return "uk";
+                case "usaf": return "usaf"; case "usa": return "usa";
+                case "france": case "fra": return "fra";
+                case "hungary": case "hun": return "hun";
+                case "italy": case "ita": return "ita";
+                case "japan": case "jap": return "jap";
+                case "poland": case "pol": return "pol";
                 case "finland": case "fin": return "fin";
                 default: return "unknown";
             }
@@ -2413,7 +2495,7 @@ function ConquestWaves.UpdatePurchasePhase()
             if (Regex.IsMatch(id, @"^(besa|welrod|hipower|de_lisle|vickers|pistol_no2|enfield_no)")) return "eng";
             if (Regex.IsMatch(id, @"^(mosin|nagant|osp30|ppsh|dshk)")) return "rus";
             if (Regex.IsMatch(id, @"^(hdm|m12_shotgun|shotgun|thompson|m1a1_carbine)")) return "usa";
-            Match m = Regex.Match(text, @"(?:mortar|/|_)(ger|rus|eng|usa|fin)(?:/|_|\b)", RegexOptions.IgnoreCase);
+            Match m = Regex.Match(text, @"(?:mortar|/|_)(ger|rus|eng|usa|fin|fra|hun|ita|jap|pol|uk|usaf)(?:/|_|\b)", RegexOptions.IgnoreCase);
             return m.Success ? m.Groups[1].Value.ToLowerInvariant() : "unknown";
         }
 
@@ -2648,7 +2730,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 string owner;
                 bool mounted = owners.TryGetValue(name, out owner) && owner.Length > 0;
                 bool heavy = mounted && superTank.Contains(name);
-                string nat = heavy ? owner : DetectDirectNation(name, txt) ?? (mounted ? owner : null);
+                string nat = mounted ? owner : DetectDirectNation(name, txt);
                 if (nat != null) directNation[name] = nat;
 
                 string tp = heavy ? "tank" : DetectDirectType(txt);
@@ -2734,6 +2816,8 @@ function ConquestWaves.UpdatePurchasePhase()
 
         private static string DetectDirectNation(string name, string txt)
         {
+            Match prefix = Regex.Match(name, @"^(uk|usaf|fra|ita|pol|jap|hun)[_-]", RegexOptions.IgnoreCase);
+            if (prefix.Success) return prefix.Groups[1].Value.ToLowerInvariant();
             Match m = Regex.Match(txt, @"bullet(ger|rus|usa|eng|fin)_", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value.ToLowerInvariant();
 
@@ -3218,8 +3302,10 @@ function ConquestWaves.UpdatePurchasePhase()
         private TextBox report;
         private Button refresh;
 
-        private static readonly string[] NationCodes = { "ger", "rus", "usa", "eng", "fin" };
-        private static string[] NationNames { get { return new[] { UiLanguage.Text("德国 (GER)", "Germany (GER)"), UiLanguage.Text("苏联 (RUS)", "USSR (RUS)"), UiLanguage.Text("美国 (USA)", "USA (USA)"), UiLanguage.Text("英国 (ENG)", "Britain (ENG)"), UiLanguage.Text("芬兰 (FIN)", "Finland (FIN)") }; } }
+        private static readonly string[] NationCodes = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf", "allies", "axis", "ost", "gerita", "itahun", "frabri", "usuk", "enus" };
+        private static string[] NationNames { get { return UiLanguage.English
+            ? new[] { "Germany", "USSR", "USA", "Britain (ENG)", "Finland", "France", "Hungary", "Italy", "Japan", "Poland", "Britain (UK)", "USAF", "USSR / Britain / USAF", "Germany / Italy / Japan", "Germany / Hungary", "Germany / Italy", "Italy / Hungary", "France / Britain", "USAF / Britain", "ENG / USA" }
+            : new[] { "德国", "苏联", "美国 (USA)", "英国 (ENG)", "芬兰", "法国", "匈牙利", "意大利", "日本", "波兰", "英国 (UK)", "美国 (USAF)", "苏联/英国/USAF", "德国/意大利/日本", "德国/匈牙利", "德国/意大利", "意大利/匈牙利", "法国/英国", "USAF/英国", "ENG/USA" }; } }
 
         private readonly string languagePath;
         private int selectedSection, selectedWeaponPage;
@@ -3369,10 +3455,9 @@ function ConquestWaves.UpdatePurchasePhase()
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
             })
             {
-                string[] labels = UiLanguage.English ? new[] { "Germany", "USSR", "USA", "United Kingdom", "Finland" } :
-                    new[] { "德国", "苏联", "美国", "英国", "芬兰" };
+                string[] labels = NationNames;
                 var choices = new CheckedListBox { CheckOnClick = true, Bounds = new Rectangle(16, 18, 388, 142) };
-                for (int i = 0; i < labels.Length; i++) choices.Items.Add(labels[i], (aiNationMask & (1 << i)) != 0);
+                for (int i = 0; i < ModConfig.AiNations.Length; i++) choices.Items.Add(labels[i], (aiNationMask & (1 << i)) != 0);
                 var ok = new Button { Text = UiLanguage.Text("确定", "OK"), Bounds = new Rectangle(310, 222, 94, 29), DialogResult = DialogResult.OK };
                 dialog.AcceptButton = ok;
                 dialog.Controls.Add(choices);
@@ -3486,6 +3571,8 @@ function ConquestWaves.UpdatePurchasePhase()
             grpWep.Controls.Add(new Label { Text = UiLanguage.Text("敌方国家", "Enemy"), Location = new Point(211, 29), AutoSize = true });
             cmbPlayerNation = new ComboBox { Location = new Point(82, 25), Width = 116, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbEnemyNation = new ComboBox { Location = new Point(279, 25), Width = 122, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbPlayerNation.DropDownWidth = cmbEnemyNation.DropDownWidth = 240;
+            cmbPlayerNation.MaxDropDownItems = cmbEnemyNation.MaxDropDownItems = 20;
             cmbPlayerNation.Items.AddRange(NationNames);
             cmbEnemyNation.Items.AddRange(NationNames);
             grpWep.Controls.Add(cmbPlayerNation);
@@ -4148,9 +4235,9 @@ function ConquestWaves.UpdatePurchasePhase()
             try
             {
                 ModConfig cfg = ReadConfigFromUI();
-                if (cfg.SplitByNation && cfg.PlayerNation == cfg.EnemyNation)
+                if (cfg.SplitByNation && Array.Exists(ModConfig.Members(cfg.PlayerNation), code => ModConfig.Includes(cfg.EnemyNation, code)))
                 {
-                    MessageBox.Show(UiLanguage.Text("按国家分敌我控制时，己方国家与敌方国家不能相同。", "Choose different player and enemy nations for by-nation settings."), UiLanguage.Text("提示", "Check settings"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(UiLanguage.Text("按国家分敌我控制时，双方不能包含同一个国家。", "Select non-overlapping player and enemy nations."), UiLanguage.Text("提示", "Check settings"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 if (launch || ModInstallation.WorkshopSteamApps(_modDir) != null)

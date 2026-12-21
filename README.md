@@ -6,6 +6,28 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 ![English and Chinese configurator screenshots](banner.jpg)
 
+## v1.0.7
+
+v1.0.7 支持 Valour 联军、扩展科技树、太平洋战区和补给定义。按装备所属国家应用装甲等倍率。停用 Valour 后请重新选择国家并应用。更换 MOD 后，请先在游戏中应用加载顺序并退出，再运行新版工具保存并应用。
+
+v1.0.7 supports Valour coalitions, expanded research trees, Pacific maps and supply definitions. Armor follows equipment origin. After a mod change, apply the new order in game, exit and reapply in the tool. Select base nations again after disabling Valour.
+
+### 更换 MOD 后
+
+新增、停用、更换 MOD 或调整加载顺序后，即使参数没变，也要用配置器重新应用。Steam 更新本 MOD 或装备包后也请重新应用。
+1. 在游戏中启用所需 MOD，将本 MOD 放在最后，点击「应用」，然后完全退出游戏。
+2. 打开最新版 ModConfigurator.exe，在「MOD 检测」核对已启用的 MOD 和顺序。在「装备与视野」确认双方国家或联军。
+3. 点击「保存并应用到 Mod」，等待成功后再启动游戏进入征服。工具会按当前组合重新生成文件，清理旧覆盖。
+停用 Valour 后请改回原版国家。若资源仍是原值或科技带锁，先检查本 MOD 是否还在启用列表。旧战役的初始资源不会自动重置。
+
+### Changing mods
+
+After adding, removing, replacing or reordering mods, reapply even if your settings have not changed. Also reapply after Steam updates this mod or an equipment pack.
+1. Enable the desired mods in game, put this mod last, click Apply and exit the game completely.
+2. Open the latest ModConfigurator.exe. Check the load order in Mod Compatibility and select both nations or coalitions in Equipment and Sight.
+3. Click Save and Apply. Wait for success before restarting the game and entering Conquest. The tool rebuilds overrides and removes old ones.
+After disabling Valour, select base-game nations again. If resources or research look unchanged, verify this mod is still active. Starting resources do not reset in existing campaigns.
+
 ## v1.0.6
 
 新战役首次保存后退出游戏。开启己方免费科研时，配置器启动和应用时检查最近的征服存档，经确认后备份并补齐三级防御科技。也可直接在游戏中免费研究。守军数量仍取决于地图与预算。使用 Wunderwaffe 时，每次工坊更新后先重新应用再进入征服。
