@@ -9,6 +9,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyVersion("1.0.8.0")]
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
     internal static class UiLanguage
@@ -315,10 +317,10 @@ namespace ConquestModConfigurator
         public bool AmmoTruckUnlimited = true;
 
         // Weapons (default: Unified recommended)
-        public static readonly string[] ExtraKeys = { "Rifle", "Sniper", "Smg", "Pistol", "MG", "Mortar" };
+        public static readonly string[] ExtraKeys = { "Rifle", "Sniper", "Smg", "Pistol", "MG", "Mortar", "Launcher" };
         public static readonly string[] Stats = { "Range", "Acc", "Reload" };
-        public readonly bool[] ByNation = new bool[18];
-        public readonly double[] Own = new double[18], Other = new double[18];
+        public readonly bool[] ByNation = new bool[22];
+        public readonly double[] Own = new double[22], Other = new double[22];
         public ModConfig()
         {
             for (int i = 0; i < Own.Length; i++) Own[i] = Other[i] = 1;
@@ -328,7 +330,7 @@ namespace ConquestModConfigurator
             int i = group * 3 + stat;
             return Scale(ByNation[i], nation, Own[i], Other[i]);
         }
-        private static string Key(int i) { return ExtraKeys[i / 3] + Stats[i % 3]; }
+        private static string Key(int i) { return i == 21 ? "LauncherPen" : ExtraKeys[i / 3] + Stats[i % 3]; }
         public static readonly string[] ArmorKeys = { "Armor", "TankPen", "ArtyPen" };
         public readonly bool[] ArmorSplit = new bool[3];
         public readonly double[] ArmorOwn = { 1, 1, 1 }, ArmorOther = { 1, 1, 1 };
@@ -378,6 +380,7 @@ namespace ConquestModConfigurator
             return index == 0 ? PlayerTankRange : index == 1 ? PlayerArtyRange : Own[0];
         }
 
+        public int LauncherSpreadMode;
         public int NoSpreadMode; // 0 off, 1 selected player nation, 2 all
         public bool NoSpread(string nation)
         {
@@ -451,6 +454,7 @@ namespace ConquestModConfigurator
                 sb.AppendLine(VisionNames[i] + "VisionSync=" + (VisionSync[i] ? "1" : "0"));
                 sb.AppendLine(VisionNames[i] + "Vision=" + VisionManual[i].ToString(CultureInfo.InvariantCulture));
             }
+            sb.AppendLine("LauncherSpreadMode=" + LauncherSpreadMode);
             sb.AppendLine("NoSpreadMode=" + NoSpreadMode);
             sb.AppendLine("PlayerGlobalAcc=" + PlayerGlobalAcc.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("EnemyGlobalAcc=" + EnemyGlobalAcc.ToString(CultureInfo.InvariantCulture));
@@ -554,6 +558,7 @@ namespace ConquestModConfigurator
                     case "EnemyArtyAcc": if (TryDouble(val, out d)) cfg.EnemyArtyAcc = Clamp(d, 0.25, MaxRangeAccuracy); break;
                     case "EnemyArtyReload": if (TryDouble(val, out d)) cfg.EnemyArtyReload = Clamp(d, 0.25, 5.0); break;
                     case "EnableGlobalDiffAcc": cfg.EnableGlobalDiffAcc = (val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase)); break;
+                    case "LauncherSpreadMode": if (int.TryParse(val, out n) && n >= 0 && n <= 2) cfg.LauncherSpreadMode = n; break;
                     case "NoSpreadMode": if (int.TryParse(val, out n) && n >= 0 && n <= 2) cfg.NoSpreadMode = n; break;
                     case "PlayerGlobalAcc": if (TryDouble(val, out d)) cfg.PlayerGlobalAcc = Clamp(d, 0.25, MaxRangeAccuracy); break;
                     case "EnemyGlobalAcc": if (TryDouble(val, out d)) cfg.EnemyGlobalAcc = Clamp(d, 0.25, MaxRangeAccuracy); break;
@@ -1340,7 +1345,7 @@ namespace ConquestModConfigurator
                     VisionSource = source;
                     return;
                 }
-                bool extra = Regex.IsMatch(path, @"^set/stuff/(?:rifle(?:/sniper|/ptr)?|mgun|smg|pistol|mortar)/[^/]+$", RegexOptions.IgnoreCase)
+                bool extra = Regex.IsMatch(path, @"^set/stuff/(?:rifle(?:/sniper|/ptr)?|mgun|smg|pistol|mortar|bazooka)/[^/]+$", RegexOptions.IgnoreCase)
                     && !path.EndsWith(".ammo", StringComparison.OrdinalIgnoreCase);
                 if (path.Equals("set/small_firearms_accuracy.inc", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1419,7 +1424,7 @@ namespace ConquestModConfigurator
                 if (prefix.Length < Prefix.Length)
                 {
                     if (prefix == "set/stuff/")
-                        foreach (string category in new[] { "reactive", "rifle", "pistol", "smg", "mgun", "mortar" })
+                        foreach (string category in new[] { "reactive", "rifle", "pistol", "smg", "mgun", "mortar", "bazooka" })
                             ReadDirectory(Path.Combine(dir, category), prefix + category + "/", source);
                     string child = Prefix.Substring(prefix.Length).Split('/')[0];
                     ReadDirectory(Path.Combine(dir, child), prefix + child + "/", source);
@@ -2362,7 +2367,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (File.Exists(manifest)) owned.UnionWith(File.ReadAllLines(manifest));
                 var generated = new List<string>();
-                foreach (string folder in new[] { "rifle", "pistol", "smg", "mgun", "mortar" })
+                foreach (string folder in new[] { "rifle", "pistol", "smg", "mgun", "mortar", "bazooka" })
                 {
                     string next = Path.Combine(temp, folder), live = Path.Combine(stuff, folder);
                     if (Directory.Exists(next))
@@ -2391,7 +2396,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 var undo = new Stack<Action>();
                 try
                 {
-                    foreach (string folder in new[] { "gun", "reactive", "rifle", "pistol", "smg", "mgun", "mortar" })
+                    foreach (string folder in new[] { "gun", "reactive", "rifle", "pistol", "smg", "mgun", "mortar", "bazooka" })
                     {
                         string live = Path.Combine(stuff, folder);
                         string next = Path.Combine(temp, folder);
@@ -2440,7 +2445,7 @@ function ConquestWaves.UpdatePurchasePhase()
                     history.Save();
                 }
                 catch { while (undo.Count > 0) undo.Pop()(); throw; }
-                foreach (string folder in new[] { "gun", "reactive", "rifle", "pistol", "smg", "mgun", "mortar" })
+                foreach (string folder in new[] { "gun", "reactive", "rifle", "pistol", "smg", "mgun", "mortar", "bazooka" })
                     if (Directory.Exists(temp + "-" + folder)) Directory.Delete(temp + "-" + folder, true);
             }
             finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
@@ -2490,6 +2495,17 @@ function ConquestWaves.UpdatePurchasePhase()
         private static string ExtraNation(string key, string text)
         {
             string id = Path.GetFileNameWithoutExtension(key).ToLowerInvariant();
+            if (key.StartsWith("bazooka/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (id.StartsWith("us-")) return "usaf";
+                if (id.StartsWith("uk-")) return "uk";
+                if (id == "type_4at") return "jap";
+                if (Regex.IsMatch(id, @"^(bazooka_|recoilless_m18)")) return "usa";
+                if (Regex.IsMatch(id, @"^(panzerfaust|faustpatrone|panzersc?hreck)")) return "ger";
+                if (id == "piat") return "eng";
+                Match code = Regex.Match(id, @"^(ger|rus|usa|uk|eng|usaf|jap|ita|fin|fra|hun|pol)[_-]");
+                if (code.Success) return code.Groups[1].Value;
+            }
             if (Regex.IsMatch(id, @"^(ds39_fin|mosin_m27|mosin_m39|suomi|lahti|mg31f|chauchat|maxim_m)")) return "fin";
             if (Regex.IsMatch(id, @"^(mg34|mg42|mg37t|mg131|mp40|k98|fg42|stg44|mkb42)")) return "ger";
             if (Regex.IsMatch(id, @"^(besa|welrod|hipower|de_lisle|vickers|pistol_no2|enfield_no)")) return "eng";
@@ -2513,10 +2529,96 @@ function ConquestWaves.UpdatePurchasePhase()
             }
             else
             {
+                if (parent.StartsWith("weapon ", StringComparison.OrdinalIgnoreCase)) parent = parent.Substring(7);
                 parent = key.Substring(0, key.LastIndexOf('/')+1) + parent;
                 if (!scan.Extra.ContainsKey(parent)) parent += ".weapon";
             }
             return text + "\n" + ExtraChain(parent, scan, patterns, depth+1);
+        }
+
+        // Valour's double launcher inherits a US weapon whose nation can have
+        // different multipliers. Inline the original template before scaling it.
+        private static string IndependentLauncher(string key, string text, GunScan scan, string nation)
+        {
+            string result = text;
+            for (int depth = 0; depth < 12; depth++)
+            {
+                Match from = Regex.Match(result, @"^\s*\{from\s+""(?:weapon )?([^""]+)""", RegexOptions.IgnoreCase);
+                if (!from.Success) return text;
+                string id = from.Groups[1].Value;
+                if (id.StartsWith("pattern ", StringComparison.OrdinalIgnoreCase)) return result;
+                string parent = "bazooka/" + id;
+                if (!parent.EndsWith(".weapon",StringComparison.OrdinalIgnoreCase)) parent += ".weapon";
+                string original;
+                if (!scan.Extra.TryGetValue(parent, out original)) return text;
+                if (depth == 0 && ExtraNation(parent, original) == nation) return text;
+                string child = result.Substring(from.Length);
+                string body = Clean(original).TrimEnd();
+                if (!body.EndsWith("}")) return text;
+                body = body.Substring(0, body.Length-1);
+                foreach (string field in new[] { "entity", "mass", "filling", "inventory", "range", "spreading", "rechargeTime" })
+                    if (Regex.IsMatch(Clean(child), @"\{" + field + @"\s"))
+                        body = Regex.Replace(body, @"\{" + field + @"\s+(?:[^{}]|\{[^{}]*\})*\}", "");
+                result = body + child;
+            }
+            return text;
+        }
+
+        // Launcher files inherit a pattern, sometimes through another weapon.
+        // Resolve each value child-first from the unmodified source on every apply.
+        private static string LauncherOverrides(string source, string chain, Dictionary<string,string> defs,
+            double range, double acc, double reload, double pen, bool zero)
+        {
+            const RegexOptions ic = RegexOptions.IgnoreCase;
+            var add = new StringBuilder();
+            Action<string,Func<Match,string>> set = (pattern, render) => {
+                Match value = Regex.Match(chain, pattern, ic);
+                if (!value.Success) return;
+                bool found = false;
+                source = Regex.Replace(source, @";[^\r\n]*|" + pattern, m => {
+                    if (m.Value[0] == ';') return m.Value;
+                    found = true;
+                    return render(m);
+                }, ic);
+                if (!found) add.AppendLine("\t" + render(value) + (pattern.StartsWith(@"\{spreading") ? "}" : ""));
+            };
+            if (!IsNearOne(range))
+            {
+                set(@"\{range\s+([\d.]+)\s+([\d.]+)\s*\}", m => "{range " +
+                    ScaleGameNumber(m.Groups[1].Value,range) + " " + ScaleGameNumber(m.Groups[2].Value,range) + "}");
+                foreach (string field in new[] { "aimRange", "maxRange" })
+                    set(@"\{" + field + @"\s+([\d.]+)\s*\}", m => "{" + field + " " +
+                        ScaleGameNumber(m.Groups[1].Value,range) + "}");
+            }
+            if (zero || !IsNearOne(acc))
+                set(@"\{spreading\s+([\d.]+)", m => "{spreading " +
+                    (zero ? "0" : ScaleGameNumber(m.Groups[1].Value,1/acc)));
+            if (!IsNearOne(reload) && !chain.Contains("nokeep"))
+            {
+                set(@"\{rechargeTime\s+([\d.]+)\s*\}|\(\s*""reload time""\s+seconds\(\s*([\d.]+)\s*\)\s*\)",
+                    m => "{rechargeTime " + ScaleGameNumber(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value,1/reload) + "}");
+                set(@"\(\s*""fire rate""\s+rpm\(\s*([\d.]+)\s*\)\s*\)",
+                    m => "(\"fire rate\" rpm(" + ScaleGameNumber(m.Groups[1].Value,reload) + "))");
+            }
+            if (!IsNearOne(range) || !IsNearOne(pen))
+            {
+                // The shared penetration macro drops to zero just beyond base range.
+                // Expand it locally so different nations never change each other's presets.
+                string macro;
+                if (defs.TryGetValue("penetration", out macro) && macro.Contains("%0") &&
+                    Regex.IsMatch(macro, @"^\{projectileDamageTable\s*(?:\{\s*[\d.]+\s+(?:%0|[\d.]+)\s*\}\s*)+\}$", ic))
+                    source = Regex.Replace(source, @";[^\r\n]*|\(\s*""penetration""\s+args\s+([\d.]+)\s*\)",
+                        m => m.Groups[1].Success ? macro.Replace("%0", m.Groups[1].Value) : m.Value, ic);
+                source = Regex.Replace(source, @";[^\r\n]*|\{projectileDamageTable\b(?:[^{}]|\{[^{}]*\})*\}", block =>
+                    block.Value[0] == ';' ? block.Value : Regex.Replace(block.Value, @";[^\r\n]*|\{\s*([\d.]+)\s+([\d.]+)\s*\}", m =>
+                    m.Value[0] == ';' ? m.Value : "{" + ScaleGameNumber(m.Groups[1].Value, range) +
+                    " " + ScaleGameNumber(m.Groups[2].Value, pen) + "}"), ic);
+            }
+            if (add.Length == 0) return source;
+            var close = Regex.Matches(source, @"(?m)^[^;\r\n]*\}");
+            if (close.Count == 0) return source;
+            var last = close[close.Count-1];
+            return source.Insert(last.Index + last.Length - 1, "\r\n" + add);
         }
 
         private static string ExtraOverrides(string text, Dictionary<string,string> defs, double range, double acc, double reload, bool zero)
@@ -2599,22 +2701,29 @@ function ConquestWaves.UpdatePurchasePhase()
                     Regex.IsMatch(name, @"^(flare|leuchtpistole|osp30_signal)|\.(bak|txt|inc)$", RegexOptions.IgnoreCase)) continue;
                 string folder = key.Substring(0,key.LastIndexOf('/'));
                 int group = folder == "rifle/sniper" ? 1 : folder == "smg" ? 2 : folder == "pistol" ? 3 :
-                    folder == "mgun" ? 4 : folder == "mortar" ? 5 : 0;
+                    folder == "mgun" ? 4 : folder == "mortar" ? 5 : folder == "bazooka" ? 6 : 0;
+                if (group == 6 && !name.EndsWith(".weapon", StringComparison.OrdinalIgnoreCase)) continue;
                 string chain = ExtraChain(key, scan, patterns, 0);
                 if (!chain.Contains("{from") || chain.Contains("\"airborne_mg\"") || chain.Contains("\"flare_pistol\"")) continue;
                 string nation = ExtraNation(key, chain);
                 double range = cfg.ExtraScale(group,0,nation), acc = cfg.ExtraScale(group,1,nation), reload = cfg.ExtraScale(group,2,nation);
-                bool zero = cfg.NoSpread(nation);
-                if (!zero && IsNearOne(range) && IsNearOne(acc) && IsNearOne(reload))
+                bool zero = group == 6 ? cfg.LauncherSpreadMode == 2 ||
+                    (cfg.LauncherSpreadMode == 1 && ModConfig.Includes(cfg.PlayerNation, nation)) : cfg.NoSpread(nation);
+                double pen = group == 6 ? cfg.Scale(cfg.ByNation[21], nation, cfg.Own[21], cfg.Other[21]) : 1;
+                string output = item.Value;
+                if (group == 6 && (cfg.LauncherSpreadMode == 1 || Array.IndexOf(cfg.ByNation,true,18,4) >= 0))
+                    output = IndependentLauncher(key, output, scan, nation);
+                if (output == item.Value && !zero && IsNearOne(pen) && IsNearOne(range) && IsNearOne(acc) && IsNearOne(reload))
                 {
-                    if (hashes == null && nation == "unknown" && Array.IndexOf(cfg.ByNation, true, group*3, 3) >= 0)
+                    if (hashes == null && nation == "unknown" && Array.IndexOf(cfg.ByNation, true, group*3, group == 6 ? 4 : 3) >= 0)
                         scan.Log.AppendLine(key + UiLanguage.Text(" 国家未知，保留原值", " Unknown nation. Kept base settings."));
                     continue;
                 }
                 Dictionary<string,string> defs;
                 if (!sets.TryGetValue(folder, out defs)) defs = Definitions(inc ?? "");
-                string output = item.Value;
-                if (group == 5)
+                if (group == 6)
+                    output = LauncherOverrides(output, chain, defs, range, acc, reload, pen, zero);
+                else if (group == 5)
                 {
                     output = Regex.Replace(output, @"(?m)^[ \t]*\(\s*""(\w+_mortar_range)""\s*\)", delegate(Match m) {
                         string body;
@@ -2651,7 +2760,7 @@ function ConquestWaves.UpdatePurchasePhase()
                     if (changed) hashes[key.Replace('/', '\\')] = Fingerprint(GunScan.Bytes.GetBytes(output));
                     continue;
                 }
-                scan.Log.AppendLine(key + " " + nation + UiLanguage.Text(" 射程 x", " range x") + range + (zero ? UiLanguage.Text(" 散布归零", " no spread") : UiLanguage.Text(" 精度 x", " accuracy x") + acc) + UiLanguage.Text(" 装填 x", " reload x") + reload + (changed ? UiLanguage.Text(" 已写入", " written") : UiLanguage.Text(" 未识别或继承", " unrecognized or inherited")));
+                scan.Log.AppendLine(key + " " + nation + UiLanguage.Text(" 射程 x", " range x") + range + (zero ? UiLanguage.Text(" 散布归零", " no spread") : UiLanguage.Text(" 精度 x", " accuracy x") + acc) + UiLanguage.Text(" 装填 x", " reload x") + reload + (group == 6 ? UiLanguage.Text(" 穿深 x", " pen x") + pen : "") + (changed ? UiLanguage.Text(" 已写入", " written") : UiLanguage.Text(" 未识别或继承", " unrecognized or inherited")));
                 if (!changed) continue;
                 string dst = Path.Combine(temp,key);
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
@@ -2659,7 +2768,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 if (scan.Sources[key] != "base") scan.Changed++;
                 written++;
             }
-            if (hashes == null) scan.Log.AppendLine(UiLanguage.Text("枪支与迫击炮覆写 ", "Small arms and mortar overrides ") + written);
+            if (hashes == null) scan.Log.AppendLine(UiLanguage.Text("枪支、迫击炮与火箭筒覆写 ", "Small arms, mortar and launcher overrides ") + written);
             return written;
         }
 
@@ -3164,6 +3273,77 @@ function ConquestWaves.UpdatePurchasePhase()
 
     public class MainForm : Form
     {
+        private static readonly Version CurrentVersion = typeof(MainForm).Assembly.GetName().Version;
+        private const string ReleasePage = "https://github.com/liuhaoran7/gates-of-hell-conquest-configurator/releases/latest";
+        private Button updateButton;
+        private bool checking;
+        private Version availableUpdate;
+
+        public static Version ParseRelease(string json)
+        {
+            Match tag = Regex.Match(json, @"""tag_name""\s*:\s*""[vV]?(\d+\.\d+\.\d+)""");
+            Version available;
+            if (!tag.Success || !Version.TryParse(tag.Groups[1].Value + ".0", out available))
+                throw new InvalidDataException("Unknown release tag");
+            return available;
+        }
+
+        public static Version LatestRelease()
+        {
+            var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+                "https://api.github.com/repos/liuhaoran7/gates-of-hell-conquest-configurator/releases/latest");
+            request.UserAgent = "ConquestConfigurator/" + CurrentVersion.ToString(3);
+            request.Accept = "application/vnd.github+json";
+            request.Timeout = request.ReadWriteTimeout = 8000;
+            using (var response = request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream()))
+                return ParseRelease(reader.ReadToEnd());
+        }
+
+        private void UpdateButtonText()
+        {
+            updateButton.Enabled = !checking;
+            updateButton.Text = checking ? UiLanguage.Text("检查中…", "Checking...") :
+                availableUpdate != null ? UiLanguage.Text("新版 ", "Get ") + availableUpdate.ToString(3) :
+                UiLanguage.Text("检查更新", "Updates");
+            updateButton.BackColor = availableUpdate != null ? Color.SeaGreen : Color.FromArgb(54,61,70);
+        }
+
+        private async void CheckForUpdates(bool manual)
+        {
+            if (checking) return;
+            checking = true;
+            UpdateButtonText();
+            Version latest = null;
+            try
+            {
+                latest = await System.Threading.Tasks.Task.Run(() => LatestRelease());
+                if (latest > CurrentVersion) availableUpdate = latest;
+            }
+            catch (Exception ex) { Debug.WriteLine(ex.Message); }
+            finally
+            {
+                checking = false;
+                if (!IsDisposed && !Disposing) UpdateButtonText();
+            }
+            if (IsDisposed || Disposing || !manual) return;
+            if (latest == null)
+            {
+                if (MessageBox.Show(this, UiLanguage.Text("暂时无法检查更新。打开 GitHub 发布页？",
+                    "Update check unavailable. Open the GitHub releases page?"), Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) OpenRelease();
+            }
+            else if (availableUpdate == null)
+                MessageBox.Show(this, UiLanguage.Text("没有发现更新。当前版本 ", "No newer release found. Current version ") +
+                    CurrentVersion.ToString(3), Text);
+            else OpenRelease();
+        }
+
+        private void OpenRelease()
+        {
+            try { Process.Start(new ProcessStartInfo(ReleasePage) { UseShellExecute = true }); }
+            catch (Exception) { MessageBox.Show(this, ReleasePage, Text); }
+        }
         private readonly string _modDir;
 
         // Left Top: Conquest AI
@@ -3189,10 +3369,10 @@ function ConquestWaves.UpdatePurchasePhase()
         private CheckBox chkAmmoUnlimited;
 
         // Right: Weapons
-        private readonly ComboBox[] modes = new ComboBox[24];
-        private readonly NumericUpDown[] enemyValues = new NumericUpDown[24], playerValues = new NumericUpDown[24];
-        private readonly Label[] rowTitles = new Label[24];
-        private readonly Button[] pages = new Button[6];
+        private readonly ComboBox[] modes = new ComboBox[28];
+        private readonly NumericUpDown[] enemyValues = new NumericUpDown[28], playerValues = new NumericUpDown[28];
+        private readonly Label[] rowTitles = new Label[28];
+        private readonly Button[] pages = new Button[7];
         private Panel armorPanel;
         private readonly ComboBox[] armorModes = new ComboBox[3];
         private readonly NumericUpDown[] armorOwn = new NumericUpDown[3], armorOther = new NumericUpDown[3];
@@ -3278,9 +3458,10 @@ function ConquestWaves.UpdatePurchasePhase()
         private void ShowPage(int page)
         {
             selectedWeaponPage = page;
-            armorPanel.Visible = page == 5;
-            visionPanel.Visible = page == 4;
-            foreach (var label in weaponLabels) label.Visible = page < 4;
+            armorPanel.Visible = page == 6;
+            visionPanel.Visible = page == 5;
+            launcherSpread.Visible = launcherLabel.Visible = page == 4;
+            foreach (var label in weaponLabels) label.Visible = page < 5;
             for (int i = 0; i < pages.Length; i++)
                 pages[i].BackColor = i == page ? Color.FromArgb(38, 115, 86) : Color.FromArgb(54, 61, 70);
             for (int i = 0; i < modes.Length; i++)
@@ -3291,7 +3472,8 @@ function ConquestWaves.UpdatePurchasePhase()
         private NumericUpDown numPTankRange, numPTankAcc, numPArtyRange, numPArtyAcc, numPTankReload, numPArtyReload;
         private NumericUpDown numETankRange, numETankAcc, numEArtyRange, numEArtyAcc, numETankReload, numEArtyReload;
 
-        private ComboBox noSpread;
+        private ComboBox noSpread, launcherSpread;
+        private Label launcherLabel;
         private CheckBox chkGlobalAcc;
         private NumericUpDown numPGlobalAcc, numEGlobalAcc;
 
@@ -3374,6 +3556,7 @@ function ConquestWaves.UpdatePurchasePhase()
             UpdateIntervalHint();
             UpdateWeaponModeUI();
             CheckPakStatus();
+            Shown += delegate { CheckForUpdates(false); };
             Shown += delegate {
                 try
                 {
@@ -3577,16 +3760,20 @@ function ConquestWaves.UpdatePurchasePhase()
             cmbEnemyNation.Items.AddRange(NationNames);
             grpWep.Controls.Add(cmbPlayerNation);
             grpWep.Controls.Add(cmbEnemyNation);
-            string[] tabs = { UiLanguage.Text("坦克/火炮", "Tank / Gun"), UiLanguage.Text("步枪/狙击", "Rifle / SR"), UiLanguage.Text("冲锋/手枪", "SMG / Pistol"), UiLanguage.Text("机枪/迫炮", "MG / Mortar"), UiLanguage.Text("视野", "Sight"), UiLanguage.Text("装甲/穿深", "Armor / Pen.") };
+            string[] tabs = UiLanguage.English
+                ? new[] { "Tank/Art", "Rifle/SR", "SMG/P", "MG/Mtr", "Launcher", "Sight", "Armor" }
+                : new[] { "坦克/炮", "步/狙", "冲/手", "机/迫", "火箭筒", "视野", "装甲" };
+            int[] tabWidths = { 62, 60, 55, 57, 68, 49, 52 };
+            int tabLeft = 8;
             for (int i = 0; i < tabs.Length; i++)
             {
                 int page = i;
-                var button = new Button { Location = new Point(10 + i * 69 - (i == 5 ? 16 : 0), 57), Size = new Size(i == 4 ? 52 : 68, 29),
-                    Text = tabs[i], Font = new Font("Microsoft YaHei UI", 8.5F), FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
+                var button = new Button { Location = new Point(tabLeft, 57), Size = new Size(tabWidths[i], 29),
+                    Text = tabs[i], Font = UiLanguage.English ? new Font("Segoe UI", 8F) : new Font("Microsoft YaHei UI", 8.5F), FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
                 button.FlatAppearance.BorderSize = 0;
                 button.Click += delegate { ShowPage(page); };
                 grpWep.Controls.Add(button);
-                pages[i] = button;
+                pages[i] = button; tabLeft += tabWidths[i] + 1;
             }
             string[] headers = { UiLanguage.Text("项目", "Item"), UiLanguage.Text("控制范围", "Scope"), UiLanguage.Text("统一 / 己方", "All / Player"), UiLanguage.Text("敌方", "Enemy") };
             int[] columns = { 16, 126, 234, 334 };
@@ -3599,16 +3786,23 @@ function ConquestWaves.UpdatePurchasePhase()
             AddWeaponRow(grpWep, 3, UiLanguage.Text("火炮射程", "Gun range"), out numPArtyRange, out numEArtyRange);
             AddWeaponRow(grpWep, 4, UiLanguage.Text("火炮精度", "Gun accuracy"), out numPArtyAcc, out numEArtyAcc);
             AddWeaponRow(grpWep, 5, UiLanguage.Text("火炮装填速度", "Gun reload"), out numPArtyReload, out numEArtyReload);
-            string[] labels = { UiLanguage.Text("步枪", "Rifle"), UiLanguage.Text("狙击枪", "Sniper"), UiLanguage.Text("冲锋枪", "SMG"), UiLanguage.Text("手枪", "Pistol"), UiLanguage.Text("机枪", "MG"), UiLanguage.Text("迫击炮", "Mortar") };
+            string[] labels = { UiLanguage.Text("步枪", "Rifle"), UiLanguage.Text("狙击枪", "Sniper"), UiLanguage.Text("冲锋枪", "SMG"), UiLanguage.Text("手枪", "Pistol"), UiLanguage.Text("机枪", "MG"), UiLanguage.Text("迫击炮", "Mortar"), "" };
             string[] stats = { UiLanguage.Text("射程", " Range"), UiLanguage.Text("精度", " Accuracy"), UiLanguage.Text("装填速度", " Reload") };
-            for (int i = 0; i < 18; i++)
+            for (int i = 0; i < 22; i++)
             {
                 NumericUpDown own, other;
-                AddWeaponRow(grpWep, 6 + i, labels[i / 3] + stats[i % 3], out own, out other);
+                AddWeaponRow(grpWep, 6 + i, i == 21 ? UiLanguage.Text("穿深", "Penetration") : labels[i / 3] + stats[i % 3], out own, out other);
             }
             grpWep.Controls.Add(weaponLabels[4] = new Label { Text = UiLanguage.Text("按国家时只修改所选两国，缴获后仍按装备原国家计算。\r\n射程、精度上限 20 倍，装填速度上限 5 倍。", "By nation uses the selected nations. Captures retain their original nation.\r\nRange and accuracy up to 20×, reload up to 5×."),
                 Location = new Point(15, 335), Size = new Size(388, 43), ForeColor = Color.FromArgb(185, 194, 207) });
 
+            launcherLabel = new Label { Text = UiLanguage.Text("消除散布", "No spread"), AutoSize = true, Location = new Point(16, 269) };
+            launcherSpread = new ComboBox { Location = new Point(120, 265), Width = 280, DropDownStyle = ComboBoxStyle.DropDownList };
+            launcherSpread.Items.AddRange(new object[] { UiLanguage.Text("关闭（使用精度倍率）","Off (use accuracy)"),
+                UiLanguage.Text("仅己方国家或联军","Player nation or coalition"), UiLanguage.Text("全阵营","All nations") });
+            grpWep.Controls.Add(launcherLabel);
+            grpWep.Controls.Add(launcherSpread);
+            launcherSpread.SelectedIndexChanged += delegate { UpdateWeaponModeUI(); };
             BuildVisionPanel(grpWep);
             BuildArmorPanel(grpWep);
             ShowPage(selectedWeaponPage);
@@ -3700,14 +3894,20 @@ function ConquestWaves.UpdatePurchasePhase()
             };
             Controls.Add(lblStatus);
             ClientSize = new Size(878,710);
-            Text = UiLanguage.Text("地狱之门 · 东线   /   征服配置器", "Gates of Hell: Ostfront / Conquest Configurator");
+            Text = UiLanguage.Text("地狱之门 · 东线   /   征服配置器", "Gates of Hell: Ostfront / Conquest Configurator") + "  v" + CurrentVersion.ToString(3);
             var sections = new Panel[3];
             var nav = new Button[3];
             var names = new [] { UiLanguage.Text("征服设置", "Campaign"), UiLanguage.Text("装备与视野", "Equipment and Sight"), UiLanguage.Text("MOD 检测", "Mod Compatibility") };
             var gold = Color.FromArgb(244,192,96);
             var muted = Color.FromArgb(178,191,207);
-            Controls.Add(new Label { Text=UiLanguage.Text("征服配置器", "Conquest Configurator"), Font=new Font(Font.FontFamily,14,FontStyle.Bold),
+            Controls.Add(new Label { Text=UiLanguage.Text("征服配置器", "Conquest Configurator"), Font=new Font(Font.FontFamily,UiLanguage.English ? 11 : 14,FontStyle.Bold),
                 ForeColor=gold, AutoSize=true, Location=new Point(14,13) });
+            updateButton = new Button { Bounds = new Rectangle(207, 12, 90, 30), FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White, Font = new Font("Microsoft YaHei UI", 8.5f) };
+            updateButton.FlatAppearance.BorderSize = 0;
+            updateButton.Click += delegate { if (availableUpdate != null) OpenRelease(); else CheckForUpdates(true); };
+            Controls.Add(updateButton);
+            UpdateButtonText();
             var language = new ComboBox { Bounds = new Rectangle(302, 16, 117, 28),
                 DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Language / 语言" };
             language.Items.AddRange(new object[] { "简体中文", "English" });
@@ -3786,7 +3986,7 @@ function ConquestWaves.UpdatePurchasePhase()
             var tips=CreateGroupBox(UiLanguage.Text("设置说明", "Control scope"),434,206,412,189);
             sections[1].Controls.Add(tips);
             tips.Controls.Add(new Label { Location=new Point(16,32), Size=new Size(375,146),ForeColor=muted,
-                Text=UiLanguage.Text("全阵营    使用统一倍率。\r\n按国家    只修改上方选择的两个国家。\r\n\r\n国家归属按装备配置判断，缴获后不会自动切换。共用配置文件的单位可能同时受影响。\r\n\r\n火炮分类包含地面火箭炮。", "All nations uses a shared multiplier. By nation uses the two countries selected above.\r\n\r\nEquipment keeps its original nation after capture. Units may share settings.\r\n\r\nArtillery includes ground rocket launchers.") });
+                Text=UiLanguage.Text("全阵营    使用统一倍率。\r\n按国家    只修改上方选择的两个国家。\r\n\r\n国家归属按装备配置判断，缴获后不会自动切换。共用配置文件的单位可能同时受影响。\r\n\r\n火炮含地面火箭炮。步兵火箭筒单独设置散布，单发抛弃式武器不加快装填。", "All nations uses a shared multiplier. By nation uses the two countries selected above.\r\n\r\nEquipment keeps its original nation after capture. Units may share settings.\r\n\r\nLauncher spread is separate. Disposable weapons cannot reload.") });
             var note=CreateGroupBox(UiLanguage.Text("更换 MOD 后", "When changing mods"),0,414,530,172);
             sections[1].Controls.Add(note);
             note.Controls.Add(new Label { Location=new Point(16,29),Size=new Size(498,132),ForeColor=muted,
@@ -4002,7 +4202,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 armorOther[i].Enabled = armorModes[i].SelectedIndex == 1;
                 split |= armorOther[i].Enabled;
             }
-            cmbPlayerNation.Enabled = split || noSpread.SelectedIndex == 1;
+            cmbPlayerNation.Enabled = split || noSpread.SelectedIndex == 1 || launcherSpread.SelectedIndex == 1;
             cmbEnemyNation.Enabled = split;
             bool gAcc = chkGlobalAcc.Checked;
             numPGlobalAcc.Enabled = gAcc;
@@ -4059,7 +4259,7 @@ function ConquestWaves.UpdatePurchasePhase()
             numAmmoRadius.Value = cfg.AmmoTruckRadius;
             chkAmmoUnlimited.Checked = cfg.AmmoTruckUnlimited;
 
-            for (int i = 0; i < 18; i++)
+            for (int i = 0; i < 22; i++)
             {
                 modes[i+6].SelectedIndex = cfg.ByNation[i] ? 1 : 0;
                 playerValues[i+6].Value = (decimal)cfg.Own[i];
@@ -4097,6 +4297,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 visionSync[i].Checked = cfg.VisionSync[i];
                 RefreshVision(i);
             }
+            launcherSpread.SelectedIndex = cfg.LauncherSpreadMode;
             noSpread.SelectedIndex = cfg.NoSpreadMode;
             chkGlobalAcc.Checked = cfg.EnableGlobalDiffAcc;
             numPGlobalAcc.Value = (decimal)cfg.PlayerGlobalAcc;
@@ -4159,12 +4360,13 @@ function ConquestWaves.UpdatePurchasePhase()
                 EnemyArtyRange = (double)numEArtyRange.Value,
                 EnemyArtyAcc = (double)numEArtyAcc.Value,
                 EnemyArtyReload = (double)numEArtyReload.Value,
+                LauncherSpreadMode = launcherSpread.SelectedIndex,
                 NoSpreadMode = noSpread.SelectedIndex,
                 EnableGlobalDiffAcc = chkGlobalAcc.Checked,
                 PlayerGlobalAcc = (double)numPGlobalAcc.Value,
                 EnemyGlobalAcc = (double)numEGlobalAcc.Value
             };
-            for (int i = 0; i < 18; i++)
+            for (int i = 0; i < 22; i++)
             {
                 cfg.ByNation[i] = modes[i+6].SelectedIndex == 1;
                 cfg.Own[i] = (double)playerValues[i+6].Value;

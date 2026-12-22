@@ -6,6 +6,16 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 ![English and Chinese configurator screenshots](banner.jpg)
 
+## v1.0.8
+
+在「装备与视野 → 火箭筒」设置步兵火箭筒及同类无后坐力炮。射程、精度、装填速度和穿深可分别选择全阵营或按国家，均默认 1 倍。消除散布单独设置，默认关闭。一次性铁拳没有装填过程。配置器会扫描已启用 MOD 中的 `set/stuff/bazooka/*.weapon`，按国家调整时跳过无法识别归属的武器。
+
+启动时会在后台查询 GitHub 最新正式发布版。点击顶部「检查更新」可手动检查，出现新版号时点击即可打开发布页。下载新版配置器后退出旧版再运行新版。工具不会自动安装更新。
+
+Open **Equipment and Sight → Launcher** to configure infantry launchers and recoilless weapons. Range, accuracy, reload speed and penetration default to 1×, with separate nation controls. No spread is independent and off by default. Disposable launchers cannot reload. The tool scans active mods for `set/stuff/bazooka/*.weapon`. Nation-specific changes skip unrecognized origins.
+
+The tool checks GitHub for the latest stable release in the background at startup. Click **Updates** to check manually, or click a newer version number to open the release page. Close the old tool before running the downloaded version. Updates are never installed automatically.
+
 ## v1.0.7
 
 v1.0.7 支持 Valour 联军、扩展科技树、太平洋战区和补给定义。按装备所属国家应用装甲等倍率。停用 Valour 后请重新选择国家并应用。更换 MOD 后，请先在游戏中应用加载顺序并退出，再运行新版工具保存并应用。
