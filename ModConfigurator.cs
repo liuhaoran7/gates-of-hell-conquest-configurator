@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.9.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.10.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
@@ -3780,8 +3780,8 @@ function ConquestWaves.UpdatePurchasePhase()
                 try
                 {
                     if (ModBuilder.NeedsSync(_modDir) && MessageBox.Show(this,
-                        UiLanguage.Text("当前启用的 MOD 与上次应用记录不一致。现在按加载顺序重新扫描并应用当前配置吗？\r\n停用其他 MOD 后也需要重新应用，以清理旧覆盖。",
-                        "The active mods differ from the last application. Rescan in load order and apply the current settings now?\r\nReapply after disabling mods to remove old overrides."),
+                        UiLanguage.Text("当前启用的 MOD 与上次应用记录不一致。现在按加载顺序重新扫描并应用当前配置吗？\r\n若准备重新启用或更换 MOD，请选“否”，先点首页的清理按钮。",
+                        "The active mods differ from the last application. Rescan in load order and apply the current settings now?\r\nPlanning to re-enable or switch mods? Choose No and clear overrides first."),
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
                         ApplySettings(false);
@@ -4123,7 +4123,16 @@ function ConquestWaves.UpdatePurchasePhase()
                 Text = UiLanguage.Text("就绪", "Ready")
             };
             Controls.Add(lblStatus);
-            ClientSize = new Size(878,710);
+            // Keep the cleanup action visible on every page, including first launch.
+            AutoScrollPosition = Point.Empty;
+            const int stripHeight = 56;
+            foreach (Control control in new Control[] { btnApply,applyAndLaunch,btnReset,btnOpenDir,lblStatus })
+                control.Top += stripHeight;
+            int available = Screen.FromControl(this).WorkingArea.Height - (Height - ClientSize.Height);
+            bool compact = available < 710 + stripHeight;
+            AutoScroll = compact;
+            ClientSize = new Size(878 + (compact ? SystemInformation.VerticalScrollBarWidth : 0),
+                Math.Min(710 + stripHeight, available));
             Text = UiLanguage.Text("地狱之门 · 东线   /   征服配置器", "Gates of Hell: Ostfront / Conquest Configurator") + "  v" + CurrentVersion.ToString(3);
             var sections = new Panel[3];
             var nav = new Button[3];
@@ -4161,7 +4170,7 @@ function ConquestWaves.UpdatePurchasePhase()
             for (int i=0;i<3;i++)
             {
                 int index=i;
-                sections[i]=new Panel { Bounds=new Rectangle(16,61,846,588), Visible=false };
+                sections[i]=new Panel { Bounds=new Rectangle(16,61+stripHeight,846,588), Visible=false };
                 nav[i]=new Button { Text=names[i], Bounds=new Rectangle(436+144*i,11,138,36), FlatStyle=FlatStyle.Flat };
                 nav[i].FlatAppearance.BorderSize=0;
                 nav[i].Click += delegate { select(index); };
@@ -4249,12 +4258,24 @@ function ConquestWaves.UpdatePurchasePhase()
             };
             chooseOptions.Click += delegate { ChooseGameOptions(); };
             sections[2].Controls.Add(chooseOptions);
+            var cleanupBar = new Panel { Bounds=new Rectangle(16,55,846,52), BackColor=Color.FromArgb(62,51,36) };
             var clearCompat = new Button { Text=UiLanguage.Text("清理第三方兼容文件","Clear mod overrides"),
-                Bounds=new Rectangle(372,0,182,34),FlatStyle=FlatStyle.Flat };
+                Bounds=new Rectangle(6,6,184,40), FlatStyle=FlatStyle.Flat, BackColor=gold,
+                ForeColor=Color.FromArgb(35,26,15), Font=new Font(Font.FontFamily,10,FontStyle.Bold) };
+            clearCompat.FlatAppearance.BorderSize=0;
             clearCompat.Click += delegate { ClearCompatibility(); };
-            sections[2].Controls.Add(clearCompat);
-            sections[2].Controls.Add(new Label { Text=UiLanguage.Text("停用装备 MOD 前先退出游戏并清理兼容文件。", "Clear overrides before removing equipment mods."),
-                ForeColor=muted, Bounds=new Rectangle(0,3,365,40) });
+            cleanupBar.Controls.Add(clearCompat);
+            cleanupBar.Controls.Add(new Label { Bounds=new Rectangle(202,5,638,22), ForeColor=Color.White,
+                Font=new Font(Font.FontFamily,9,FontStyle.Bold),
+                Text=UiLanguage.Text("用过第三方 MOD？重新启用、换用其他 MOD 或改回单独使用前，请先退出游戏并清理。",
+                    "Used other mods? Exit and clear before re-enabling, switching or returning to this mod alone.") });
+            cleanupBar.Controls.Add(new Label { Bounds=new Rectangle(202,27,638,22), ForeColor=Color.FromArgb(245,222,183),
+                Text=UiLanguage.Text("清理保留已保存的设置。进游戏应用新顺序并退出，再刷新国家、核对双方并保存应用。",
+                    "Saved settings stay. Apply the load order in game, exit, refresh nations, then Save and Apply.") });
+            Controls.Add(cleanupBar);
+            sections[2].Controls.Add(new Label { Text=UiLanguage.Text("仅刷新国家不会清理旧文件。若启用时闪退，可退出游戏后直接点上方清理按钮。",
+                "Refreshing nations leaves old files in place. After a crash, exit the game and clear overrides above."),
+                ForeColor=muted, Bounds=new Rectangle(0,3,545,40) });
             report=new TextBox { Multiline=true, ScrollBars=ScrollBars.Both, ReadOnly=true,BackColor=Color.FromArgb(38,42,49),ForeColor=ForeColor,
                 BorderStyle=BorderStyle.None, Bounds=new Rectangle(0,47,846,537), MaxLength=0, WordWrap=false };
             sections[2].Controls.Add(report);
@@ -4631,13 +4652,13 @@ function ConquestWaves.UpdatePurchasePhase()
                 return;
             }
             if (MessageBox.Show(this,UiLanguage.Text(
-                "按已保存的参数和原版资源重建本 MOD，清除生成的第三方兼容文件。保留个人设置，不修改其他 MOD 和存档。继续吗？",
-                "Rebuild this mod from base resources and saved settings? Generated third-party overrides will be cleared. Saved preferences, other mods and campaigns are preserved."),
+                "旧兼容文件可能导致启用时闪退。清理会按原版资源和已保存的设置重建本 MOD，不修改其他 MOD 或存档。继续吗？",
+                "Old overrides may cause a crash on activation. Clear them and rebuild from base resources and saved settings? Other mods and saves are untouched."),
                 Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question) != DialogResult.Yes) return;
             try {
                 string result = ApplyWithProgress(null, true);
-                RefreshMods();
-                MessageBox.Show(this, UiLanguage.Text("已按原版重建。更换 MOD 后请刷新国家并重新应用。","Rebuilt for standalone use. Refresh nations and reapply after switching mods.") + Environment.NewLine + result);
+                if (report.Visible) RefreshMods();
+                MessageBox.Show(this, UiLanguage.Text("清理完成。请先在游戏里应用新顺序，本 MOD 放最后。退出游戏后刷新国家，核对双方并保存应用。","Cleanup complete. Apply the load order in game with this mod last. Exit, refresh nations, check both sides and click Save and Apply.") + Environment.NewLine + result);
             }
             catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error); }
         }

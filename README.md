@@ -4,13 +4,29 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 [Steam 创意工坊 / Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858269020)
 
-![English and Chinese configurator screenshots](banner.jpg)
+## v1.0.10 · 重新启用或切换 MOD 前先清理
+
+用过第三方 MOD（如 West-81、Valour）后，重新启用本 MOD 或原组合、换用其他 MOD、改回单独使用本 MOD 前，都要先清理。旧文件可能导致闪退，单点「刷新国家」无法清除。
+1. 完全退出游戏。打开 ModConfigurator.exe，点首页顶部「清理第三方兼容文件」并确认。即使已闪退、启用列表为空也能清理。保留已保存的设置，不改其他 MOD 和存档。
+2. 进游戏启用所需 MOD，把本 MOD 放最后，点「应用」并退出游戏。
+3. 打开配置器，在「装备与视野」点「刷新国家」，核对双方，点「保存并应用到 Mod」。成功后再进游戏。Steam 更新后请重新应用。
+
+## Clear overrides before re-enabling or switching mods
+
+After using third-party mods such as West-81 or Valour, clear overrides before re-enabling this mod or the same combination, switching mods or using this mod alone. Leftover files can cause crashes. Refreshing nations does not remove them.
+1. Exit the game. Open ModConfigurator.exe and confirm Clear mod overrides at the top of the home screen. This works after a crash or with an empty mod list. Saved settings, other mods and saves are preserved.
+2. Enable the desired mods in game, put this mod last, click Apply and exit.
+3. In Equipment and Sight, click Refresh, check both sides and click Save and Apply. Restart the game after success. Reapply after Steam updates.
+
+![配置器首页 / Chinese home screen](home-zh.png)
+
+![English home screen](home-en.png)
 
 ## v1.0.9
 
-新增「刷新国家」，按征服对阵表读取国家。改进 West-81 战区和装甲兼容性。退出游戏，在「MOD 检测」点「清理第三方兼容文件」，再停用或更换装备 MOD。若已闪退或启用列表为空，也可直接清理。清理保留已保存的参数。
+新增「刷新国家」，按征服对阵表读取国家。改进 West-81 战区和装甲兼容性。
 
-Refresh reads active Conquest factions. Improved West-81 map and armor support. Exit the game and use Mod Compatibility → Clear mod overrides before disabling or replacing equipment mods. This also works after a crash or with an empty load order. Saved preferences are kept.
+Refresh reads active Conquest factions. Improved West-81 map and armor support.
 
 ## v1.0.8
 
@@ -24,29 +40,9 @@ The tool checks GitHub for the latest stable release in the background at startu
 
 ## v1.0.7
 
-v1.0.7 支持 Valour 联军、扩展科技树、太平洋战区和补给定义。按装备所属国家应用装甲等倍率。停用 Valour 后请重新选择国家并应用。更换 MOD 后，请先在游戏中应用加载顺序并退出，再运行新版工具保存并应用。
+v1.0.7 支持 Valour 联军、扩展科技树、太平洋战区和补给定义。按装备所属国家应用装甲等倍率。
 
-v1.0.7 supports Valour coalitions, expanded research trees, Pacific maps and supply definitions. Armor follows equipment origin. After a mod change, apply the new order in game, exit and reapply in the tool. Select base nations again after disabling Valour.
-
-### 更换 MOD 前后
-
-退出游戏，在「MOD 检测」点「清理第三方兼容文件」，再停用或更换装备 MOD。若已闪退或启用列表为空，也可直接清理。清理保留已保存的参数。
-
-新增、停用、更换 MOD 或调整加载顺序后，即使参数没变，也要用配置器重新应用。Steam 更新本 MOD 或装备包后也请重新应用。
-1. 在游戏中启用所需 MOD，将本 MOD 放在最后，点击「应用」，然后完全退出游戏。
-2. 打开最新版 ModConfigurator.exe，在「MOD 检测」核对已启用的 MOD 和顺序。在「装备与视野」确认双方国家或联军。
-3. 点击「保存并应用到 Mod」，等待成功后再启动游戏进入征服。工具会按当前组合重新生成文件，清理旧覆盖。
-停用 Valour 后请改回原版国家。若资源仍是原值或科技带锁，先检查本 MOD 是否还在启用列表。旧战役的初始资源不会自动重置。
-
-### Changing mods
-
-Exit the game and use Mod Compatibility → Clear mod overrides before disabling or replacing equipment mods. This also works after a crash or with an empty load order. Saved preferences are kept.
-
-After adding, removing, replacing or reordering mods, reapply even if your settings have not changed. Also reapply after Steam updates this mod or an equipment pack.
-1. Enable the desired mods in game, put this mod last, click Apply and exit the game completely.
-2. Open the latest ModConfigurator.exe. Check the load order in Mod Compatibility and select both nations or coalitions in Equipment and Sight.
-3. Click Save and Apply. Wait for success before restarting the game and entering Conquest. The tool rebuilds overrides and removes old ones.
-After disabling Valour, select base-game nations again. If resources or research look unchanged, verify this mod is still active. Starting resources do not reset in existing campaigns.
+v1.0.7 supports Valour coalitions, expanded research trees, Pacific maps and supply definitions. Armor follows equipment origin.
 
 ## v1.0.6
 
@@ -58,14 +54,14 @@ Exit the game after saving a new campaign. With free research enabled, the tool 
 
 Enemy purchase targets are 70% tanks, 10% guns and 20% infantry. Mixed nations are experimental, disabled by default and limited to eligible units.
 
-## 使用方法
+## 首次使用
 
 1. 在游戏中启用征服模组，放到其他已启用模组之后，再退出游戏。
 2. 从 Releases 下载 ModConfigurator.exe。双击启动即可自动查找 Steam 游戏库和已启用的模组副本。无法确定时，选择含 mod.info 的本模组目录，工具会记住手动选择。
 3. 工坊物品的目录为 <Steam 库>\steamapps\workshop\content\400750\3858269020。本地版可选择游戏 mods 下的 conquest_horde_alltech。
 4. 点击「保存并应用到 Mod」。更换已启用模组后重新应用。顶部可切换中文和英文。
 
-## Usage
+## First use
 
 1. Enable the conquest mod in the game, place it after the other enabled mods, and exit the game.
 2. Download ModConfigurator.exe from Releases. Run the tool to detect Steam libraries and the active mod copy. If prompted, select the mod folder containing mod.info. The tool remembers your selection.
