@@ -6,6 +6,12 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 ![English and Chinese configurator screenshots](banner.jpg)
 
+## v1.0.9
+
+新增「刷新国家」，按征服对阵表读取国家。改进 West-81 战区和装甲兼容性。退出游戏，在「MOD 检测」点「清理第三方兼容文件」，再停用或更换装备 MOD。若已闪退或启用列表为空，也可直接清理。清理保留已保存的参数。
+
+Refresh reads active Conquest factions. Improved West-81 map and armor support. Exit the game and use Mod Compatibility → Clear mod overrides before disabling or replacing equipment mods. This also works after a crash or with an empty load order. Saved preferences are kept.
+
 ## v1.0.8
 
 在「装备与视野 → 火箭筒」设置步兵火箭筒及同类无后坐力炮。射程、精度、装填速度和穿深可分别选择全阵营或按国家，均默认 1 倍。消除散布单独设置，默认关闭。一次性铁拳没有装填过程。配置器会扫描已启用 MOD 中的 `set/stuff/bazooka/*.weapon`，按国家调整时跳过无法识别归属的武器。
@@ -22,7 +28,9 @@ v1.0.7 支持 Valour 联军、扩展科技树、太平洋战区和补给定义�
 
 v1.0.7 supports Valour coalitions, expanded research trees, Pacific maps and supply definitions. Armor follows equipment origin. After a mod change, apply the new order in game, exit and reapply in the tool. Select base nations again after disabling Valour.
 
-### 更换 MOD 后
+### 更换 MOD 前后
+
+退出游戏，在「MOD 检测」点「清理第三方兼容文件」，再停用或更换装备 MOD。若已闪退或启用列表为空，也可直接清理。清理保留已保存的参数。
 
 新增、停用、更换 MOD 或调整加载顺序后，即使参数没变，也要用配置器重新应用。Steam 更新本 MOD 或装备包后也请重新应用。
 1. 在游戏中启用所需 MOD，将本 MOD 放在最后，点击「应用」，然后完全退出游戏。
@@ -31,6 +39,8 @@ v1.0.7 supports Valour coalitions, expanded research trees, Pacific maps and sup
 停用 Valour 后请改回原版国家。若资源仍是原值或科技带锁，先检查本 MOD 是否还在启用列表。旧战役的初始资源不会自动重置。
 
 ### Changing mods
+
+Exit the game and use Mod Compatibility → Clear mod overrides before disabling or replacing equipment mods. This also works after a crash or with an empty load order. Saved preferences are kept.
 
 After adding, removing, replacing or reordering mods, reapply even if your settings have not changed. Also reapply after Steam updates this mod or an equipment pack.
 1. Enable the desired mods in game, put this mod last, click Apply and exit the game completely.

@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.8.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.9.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
@@ -277,7 +277,7 @@ namespace ConquestModConfigurator
         public double CounterattackScale = 1.5;
         public int SpawnIntervalMs = 400;
         public bool AllTechUnlock = true;
-        public static readonly string[] AiNations = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf" };
+        public static readonly string[] AiNations = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf", "frg", "sov", "prc", "csa" };
         public static string[] Members(string id)
         {
             switch (id.ToLowerInvariant())
@@ -713,6 +713,57 @@ namespace ConquestModConfigurator
     {
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
+        private static string NationTable(string file)
+        {
+            using (var zip = ZipFile.OpenRead(file))
+            foreach (var entry in zip.Entries)
+                if (entry.FullName.Replace('\\','/').TrimStart('/').Equals("set/dynamic_campaign/values.set", StringComparison.OrdinalIgnoreCase))
+                    using (var reader = new StreamReader(entry.Open())) return reader.ReadToEnd();
+            return null;
+        }
+
+        public static string[] CampaignNations(string modDir)
+        {
+            string pak = FindPak(modDir, "gamelogic.pak");
+            if (pak == null) throw new FileNotFoundException("gamelogic.pak");
+            string table = NationTable(pak);
+            bool west = false;
+            var scan = new GunScan();
+            scan.Inspect = delegate(string key, string dir, string title) {
+                if (ModInstallation.IsThisMod(modDir, key)) return;
+                string root = Path.Combine(dir, "resource");
+                if (!Directory.Exists(root)) return;
+                string[] files = Directory.GetFiles(root, "*.pak");
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                string replacement = null;
+                foreach (string file in files)
+                {
+                    try { replacement = NationTable(file) ?? replacement; }
+                    catch (InvalidDataException) { continue; }
+                }
+                string loose = Path.Combine(root,"set","dynamic_campaign","values.set");
+                if (File.Exists(loose)) replacement = File.ReadAllText(loose);
+                if (replacement == null) return;
+                table = replacement;
+                west = key == "mod_2897299509" || title.Equals("West-81",StringComparison.OrdinalIgnoreCase);
+            };
+            scan.ReadMods(modDir,pak);
+            if (scan.LoadOrderWarning != null) throw new IOException(scan.LoadOrderWarning);
+            var codes = new List<string>();
+            string raw = Regex.Replace(table ?? "", @"[;][^\r\n]*|//[^\r\n]*", "");
+            foreach (Match group in Regex.Matches(raw, @"(?i)\{AvailableMatchups\s+([^{}]+)\}"))
+                foreach (Match pair in Regex.Matches(group.Groups[1].Value, @"""\s*([\w.-]+)\s+([\w.-]+)\s*"""))
+                    for (int i=1; i<=2; i++)
+                    {
+                        string id = pair.Groups[i].Value.ToLowerInvariant();
+                        // West-81's Test region also lists unused WWII matchups.
+                        if (west && Regex.IsMatch(id, "^(ger|rus|usa|fin|eng)$")) continue;
+                        if (!codes.Contains(id)) codes.Add(id);
+                    }
+            if (codes.Count < 2) throw new InvalidDataException("values.set / AvailableMatchups");
+            return codes.ToArray();
+        }
+
         public static string FindPak(string modDir, string pakName)
         {
             if (ModInstallation.WorkshopSteamApps(modDir) != null)
@@ -788,6 +839,18 @@ namespace ConquestModConfigurator
 
         public static string ApplyAll(string modDir, ModConfig cfg, Action<string> progress = null)
         {
+            return BuildSettings(modDir, cfg, progress, false);
+        }
+
+        public static string ClearCompatibility(string modDir, Action<string> progress = null)
+        {
+            var saved = ModInstallation.LoadConfig(modDir);
+            saved.AiNationMask = 0;
+            return BuildSettings(modDir, saved, progress, true);
+        }
+
+        private static string BuildSettings(string modDir, ModConfig cfg, Action<string> progress, bool baseOnly)
+        {
             string gameLogicPak = FindPak(modDir, "gamelogic.pak");
             if (gameLogicPak == null)
             {
@@ -797,7 +860,7 @@ namespace ConquestModConfigurator
 
             if (progress == null) progress = delegate { };
             progress(UiLanguage.Text("正在扫描游戏资源和已启用的 MOD…", "Scanning game archives and active mods…"));
-            var inputs = ScanInputs(modDir,gameLogicPak,cfg);
+            var inputs = ScanInputs(modDir,gameLogicPak,cfg,baseOnly);
             // The game can temporarily clear the mod list while changing mods.
             // Do not replace a prepared compatibility setup with stock definitions.
             string previousScan = Path.Combine(modDir, "mod_scan.log");
@@ -808,6 +871,13 @@ namespace ConquestModConfigurator
                     "加载列表中没有本 MOD，已保留之前的兼容配置。请在游戏中启用所需模组和本 MOD，应用后退出游戏，再打开配置器。",
                     "This mod is missing from the load order. Previous compatibility settings were preserved. Enable your mods and this mod, apply in game, exit, then reopen the configurator."));
             progress(UiLanguage.Text("正在应用征服、科技和补给设置…", "Applying campaign, research and supply settings…"));
+            if (inputs.WestLogic != null)
+            {
+                if (inputs.Order.Contains("mod_2537987794"))
+                    throw new InvalidOperationException(UiLanguage.Text("Valour 与 West-81 的碰撞标签共 33 个，上限 32。请只启用其中一个，并完全重启游戏。","Valour and West-81 require 33 collision tags together (limit 32). Enable only one and fully restart the game."));
+
+                inputs.Log.AppendLine("West-81: " + gameLogicPak);
+            }
             ApplyAllies(modDir,inputs,cfg);
             ApplyBattle(modDir,inputs,cfg);
             ApplyAiComposition(modDir, inputs, cfg);
@@ -819,14 +889,14 @@ namespace ConquestModConfigurator
             ApplyPlayerResearch(modDir, inputs, cfg.PlayerAllTechUnlock);
 
             // 3. Update resources_*.set (Player Starting MP / AP / SP)
-            ApplyPlayerResources(modDir, gameLogicPak, cfg);
+            ApplyPlayerResources(modDir, inputs.WestLogic ?? gameLogicPak, cfg);
 
             // 4. Update properties/resupply.inc (Ammo Truck Radius & Unlimited Ammo)
             ApplyResupplyConfig(modDir, propertiesPak, cfg, inputs);
             SyncPacific(modDir, inputs);
 
             // 5. Update runtime_config.lua (Conquest AI scale, waves, interval, bias)
-            ApplyRuntimeConfig(modDir, gameLogicPak, cfg);
+            ApplyRuntimeConfig(modDir, inputs.WestLogic ?? gameLogicPak, cfg);
 
             // 6. Update set/stuff/gun/* (Tank & Artillery range and accuracy)
             string summary;
@@ -843,7 +913,7 @@ namespace ConquestModConfigurator
             // 8. Save INI
             string settingsPath = ModInstallation.UserPath(modDir, "mod_config.ini");
             Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-            cfg.SaveIni(settingsPath);
+            if (!baseOnly) cfg.SaveIni(settingsPath);
 
             return string.Format(UiLanguage.Text("应用成功！每阶段:{0}/总预备:{1}，弹药车:{2}m/{3}，武器覆写:{4}个。", "Applied. Stage reserve {0}, total reserves {1}. Supply truck {2} m, {3}. Weapon overrides {4}."),
                 cfg.PlayerStageCP,
@@ -1028,6 +1098,28 @@ namespace ConquestModConfigurator
                 Match position = Regex.Match(text, @"(?m)^\}\s*\{Duration\b");
                 if (region.Success && position.Success)
                     text = text.Insert(position.Index, start + "\r\n" + region.Value + "\r\n" + end + "\r\n");
+            }
+            text = Regex.Replace(text, @"(?ms)^; CC West regions begin.*?^; CC West regions end\r?\n", "");
+            if (scan.WestLogic != null && scan.MapPoints != null)
+            {
+                string regions = Regex.Replace(scan.MapPoints, @";[^\r\n]*", "");
+                var extra = new StringBuilder();
+                foreach (string name in new[] { "Europe", "Asia" })
+                {
+                    if (Regex.IsMatch(text, @"(?m)^\s*\{" + name + @"\b")) continue;
+                    Match region = Regex.Match(regions, @"(?ms)^\t\{" + name + @"\s+\{Maps\s+(?:\{""[^""{}]+""\}\s*)+\}\s*\}");
+                    if (!region.Success) throw new InvalidDataException("West-81 map region missing: " + name);
+                    extra.AppendLine(region.Value);
+                    // West-81 puts FRG vs SOV in Test but ships no Test map pool.
+                    if (name == "Europe" && !Regex.IsMatch(text, @"(?m)^\s*\{Test\b"))
+                    {
+                        Match test = Regex.Match(regions, @"(?ms)^\t\{Test\s+\{Maps\s+(?:\{""[^""{}]+""\}\s*)+\}\s*\}");
+                        extra.AppendLine(test.Success ? test.Value : region.Value.Replace("{Europe", "{Test"));
+                    }
+                }
+                Match pos = Regex.Match(text, @"(?m)^\}\s*\{Duration\b");
+                if (pos.Success && extra.Length > 0)
+                    text = text.Insert(pos.Index, "; CC West regions begin\r\n" + extra + "; CC West regions end\r\n");
             }
             if (original != text) File.WriteAllText(path, text, GunScan.Bytes);
         }
@@ -1438,7 +1530,7 @@ namespace ConquestModConfigurator
                         ReadFile(prefix + Path.GetFileName(file), source, delegate { return File.OpenRead(file); });
             }
 
-            public string LoadOrderWarning;
+            public string LoadOrderWarning, WestLogic;
 
             private void UseBaseOnly(string reason)
             {
@@ -1502,6 +1594,17 @@ namespace ConquestModConfigurator
                     Order.Add(key);
                     Mods++;
                     if (Inspect != null) { Inspect(key,dir,title); continue; }
+                    if (key.Equals("mod_2897299509",StringComparison.OrdinalIgnoreCase) || title.Equals("West-81",StringComparison.OrdinalIgnoreCase))
+                    {
+                        WestLogic = Path.Combine(dir,"resource","gamelogic.pak");
+                        // West-81 explicitly removes WWII vehicles before mounting its own.
+                        foreach(string id in new List<string>(Vehicles.Keys))
+                            if (Regex.IsMatch(id, @"^(germany|finland|eng|usa|ussr)/", RegexOptions.IgnoreCase))
+                            {
+                                Vehicles.Remove(id);
+                                VehicleSource.Remove(id);
+                            }
+                    }
                     ReadDirectory(Path.Combine(dir, "resource"), "", key);
                     foreach (string relative in new[] { "properties/resupply.inc", "set/dynamic_campaign/map_points.set" })
                     {
@@ -1577,6 +1680,8 @@ namespace ConquestModConfigurator
         {
             switch (path.Split('/')[0].ToLowerInvariant())
             {
+                case "frg": return "frg"; case "sov": return "sov";
+                case "prc": return "prc"; case "csa": return "csa";
                 case "germany": case "ger": return "ger";
                 case "ussr": case "russia": case "rus": return "rus";
                 case "eng": return "eng"; case "britain": case "uk": return "uk";
@@ -1604,8 +1709,15 @@ namespace ConquestModConfigurator
             const RegexOptions ic = RegexOptions.IgnoreCase;
             if (armor)
             {
+                // Scale each directional value, keeping the original separators and labels.
+                MatchEvaluator vector = m => m.Groups[1].Value + Regex.Replace(m.Groups[2].Value,
+                    @"\d+(?:\.\d+)?", n => ScaleGameNumber(n.Value, factor));
                 data = Regex.Replace(data, @"\{thickness\b(?:[^{}]|\{[^{}]*\})*\}", block =>
-                    Regex.Replace(block.Value, @"(\{(?:thickness|front|rear|left|right|top|bottom)\s+)(\d+(?:\.\d+)?)(?=[\s}])", scaled, ic), ic);
+                    Regex.Replace(block.Value, @"(\{(?:thickness|front|rear|left|right|top|bottom)\b)((?:\s+\d+(?:\.\d+)?)+)(?=[\s}])", vector, ic), ic);
+                // West-81 stores the hull and turret in armor macro arguments.
+                data = Regex.Replace(data, @"\(\s*""(?:armor_(?:heavy|medium|light)(?:_\w+)?|comp_armor_increment|armor_mantlet|armor_engine)""(?:[^()]|\([^()]*\))*\)", block =>
+                    Regex.Replace(block.Value, @"(\b(?:turret|body|t)\d*\s*\()(\s*\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?)*)(?=\s*\))", vector, ic), ic);
+                data = Regex.Replace(data, @"(\(\s*""(?:armor|shield(?:_group|_part|_tear)?)""\s+args\s+""[^""]+""\s+)(\d+(?:\.\d+)?)(?=[\s)])", scaled, ic);
                 data = Regex.Replace(data, @"(\bthickness\(\s*)(\d+(?:\.\d+)?)(?=\s*\))", scaled, ic);
                 data = Regex.Replace(data, @"(\(\s*""shield_track""\s+args\s+""[^""]+""\s+)(\d+(?:\.\d+)?)(?=\s*\))", scaled, ic);
             }
@@ -2074,6 +2186,17 @@ end
             var mp = new Regex(@"(?m)^([ \t]*\{(?:StartMP|FinishMP)\s+)([\d.]+)(\s+min\s+)(\d+)(?=\s+attackerMultiplier)");
             var cp = new Regex(@"(?m)^([ \t]*\{Base\s+""0:)(\d+)(?=""\})");
             var defense = new Regex(@"(?m)^([ \t]*\{DefenseBudget(?:Player|AI)\s+)([\d.]+)(?=\s*\})");
+            // West-81 uses a time series for CP, with an optional minimum for FinishMP.
+            if (Regex.IsMatch(bot, @"\{Base\s+""0:\d+\s+\d+:") && defense.Matches(text).Count==6)
+            {
+                bot = Regex.Replace(bot, @"(?m)^([ \t]*\{(?:StartMP|FinishMP)\s+)([\d.]+)(?:\s+min\s+(\d+))?(?=\s+attackerMultiplier)",
+                    m => m.Groups[1].Value + ScaleGameNumber(m.Groups[2].Value,factor) +
+                    (m.Groups[3].Success ? " min " + ScaleGameNumber(m.Groups[3].Value,factor) : ""));
+                bot = Regex.Replace(bot, @"\{Base\s+""[0-9: ]+""\}", b => Regex.Replace(b.Value, @":(\d+)", n =>
+                    ":" + Math.Ceiling(int.Parse(n.Groups[1].Value,CultureInfo.InvariantCulture)*factor).ToString(CultureInfo.InvariantCulture)));
+                return defense.Replace(text.Substring(0,start)+bot+text.Substring(end), m => m.Groups[1].Value +
+                    (double.Parse(m.Groups[2].Value,CultureInfo.InvariantCulture)/factor).ToString("0.############",CultureInfo.InvariantCulture));
+            }
             if (mp.Matches(bot).Count!=2 || cp.Matches(bot).Count!=1 || defense.Matches(text).Count!=6)
                 throw new InvalidDataException(UiLanguage.Text("征服 AI 资源格式已变化，无法安全调整倍率。", "Conquest AI resource format changed. Budget scaling is unavailable."));
             Func<string,string> points = value => Math.Ceiling(int.Parse(value,CultureInfo.InvariantCulture)*factor).ToString(CultureInfo.InvariantCulture);
@@ -2307,7 +2430,7 @@ function ConquestWaves.UpdatePurchasePhase()
             return true;
         }
 
-        private static GunScan ScanInputs(string modDir, string pakPath, ModConfig cfg)
+        private static GunScan ScanInputs(string modDir, string pakPath, ModConfig cfg, bool baseOnly)
         {
             var scan = new GunScan { ScanArmor = cfg.ArmorEnabled(0) || ModInstallation.LoadConfig(modDir).ArmorEnabled(0), ScanWeather = cfg.DisableMapHaze, ReadAllies = cfg.AllyRank > 0 || cfg.AllyTanks > 0 || cfg.EnemyGarrisonScale > 1 };
             if (scan.ReadAllies)
@@ -2319,7 +2442,9 @@ function ConquestWaves.UpdatePurchasePhase()
             }
             scan.ReadPak(pakPath, "", "base");
             scan.ReadLooseWeather(Path.GetDirectoryName(pakPath), "base");
-            scan.ReadMods(modDir, pakPath);
+            if (baseOnly)
+                scan.Order.Add(ModInstallation.WorkshopSteamApps(modDir) == null ? new DirectoryInfo(modDir).Name : "mod_" + ModInstallation.WorkshopItem);
+            else scan.ReadMods(modDir, pakPath);
             return scan;
         }
 
@@ -2503,7 +2628,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 if (Regex.IsMatch(id, @"^(bazooka_|recoilless_m18)")) return "usa";
                 if (Regex.IsMatch(id, @"^(panzerfaust|faustpatrone|panzersc?hreck)")) return "ger";
                 if (id == "piat") return "eng";
-                Match code = Regex.Match(id, @"^(ger|rus|usa|uk|eng|usaf|jap|ita|fin|fra|hun|pol)[_-]");
+                Match code = Regex.Match(id, @"^(ger|rus|usa|uk|eng|usaf|jap|ita|fin|fra|hun|pol|frg|sov|prc|csa)[_-]");
                 if (code.Success) return code.Groups[1].Value;
             }
             if (Regex.IsMatch(id, @"^(ds39_fin|mosin_m27|mosin_m39|suomi|lahti|mg31f|chauchat|maxim_m)")) return "fin";
@@ -2511,7 +2636,7 @@ function ConquestWaves.UpdatePurchasePhase()
             if (Regex.IsMatch(id, @"^(besa|welrod|hipower|de_lisle|vickers|pistol_no2|enfield_no)")) return "eng";
             if (Regex.IsMatch(id, @"^(mosin|nagant|osp30|ppsh|dshk)")) return "rus";
             if (Regex.IsMatch(id, @"^(hdm|m12_shotgun|shotgun|thompson|m1a1_carbine)")) return "usa";
-            Match m = Regex.Match(text, @"(?:mortar|/|_)(ger|rus|eng|usa|fin|fra|hun|ita|jap|pol|uk|usaf)(?:/|_|\b)", RegexOptions.IgnoreCase);
+            Match m = Regex.Match(text, @"(?:mortar|/|_)(ger|rus|eng|usa|fin|fra|hun|ita|jap|pol|uk|usaf|frg|sov|prc|csa)(?:/|_|\b)", RegexOptions.IgnoreCase);
             return m.Success ? m.Groups[1].Value.ToLowerInvariant() : "unknown";
         }
 
@@ -2925,12 +3050,12 @@ function ConquestWaves.UpdatePurchasePhase()
 
         private static string DetectDirectNation(string name, string txt)
         {
-            Match prefix = Regex.Match(name, @"^(uk|usaf|fra|ita|pol|jap|hun)[_-]", RegexOptions.IgnoreCase);
+            Match prefix = Regex.Match(name, @"^(uk|usaf|fra|ita|pol|jap|hun|frg|sov|prc|csa)[_-]", RegexOptions.IgnoreCase);
             if (prefix.Success) return prefix.Groups[1].Value.ToLowerInvariant();
-            Match m = Regex.Match(txt, @"bullet(ger|rus|usa|eng|fin)_", RegexOptions.IgnoreCase);
+            Match m = Regex.Match(txt, @"bullet(ger|rus|usa|eng|fin|frg|sov|prc|csa)_", RegexOptions.IgnoreCase);
             if (m.Success) return m.Groups[1].Value.ToLowerInvariant();
 
-            Match m2 = Regex.Match(txt, @"bullet_\d+_(ger|rus|usa|eng|fin)", RegexOptions.IgnoreCase);
+            Match m2 = Regex.Match(txt, @"bullet_\d+_(ger|rus|usa|eng|fin|frg|sov|prc|csa)", RegexOptions.IgnoreCase);
             if (m2.Success) return m2.Groups[1].Value.ToLowerInvariant();
 
             string lower = name.ToLowerInvariant();
@@ -3484,7 +3609,89 @@ function ConquestWaves.UpdatePurchasePhase()
         private TextBox report;
         private Button refresh;
 
-        private static readonly string[] NationCodes = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf", "allies", "axis", "ost", "gerita", "itahun", "frabri", "usuk", "enus" };
+        private string[] NationCodes = { "ger","rus","usa","eng","fin" };
+        private Button nationRefresh;
+        private bool readingNations;
+
+        private static string NationLabel(string code)
+        {
+            int i = Array.IndexOf(KnownCodes,code);
+            if (i >= 0) return NationNames[i];
+            switch (code)
+            {
+                case "frg": return UiLanguage.Text("联邦德国","W. Germany") + " (FRG)";
+                case "sov": return UiLanguage.Text("苏联","USSR") + " (SOV)";
+                case "prc": return UiLanguage.Text("中国","China") + " (PRC)";
+                case "csa": return UiLanguage.Text("美国","USA") + " (CSA)";
+                default: return code.ToUpperInvariant();
+            }
+        }
+
+        private void SelectCountries(string player, string enemy)
+        {
+            int a = Array.IndexOf(NationCodes,player), b = Array.IndexOf(NationCodes,enemy);
+            if (a < 0 && b < 0 && Array.IndexOf(NationCodes,"frg") >= 0 && Array.IndexOf(NationCodes,"sov") >= 0)
+            {
+                a = Array.IndexOf(NationCodes,"frg");
+                b = Array.IndexOf(NationCodes,"sov");
+            }
+            if (a < 0) a = b == 0 ? 1 : 0;
+            if (b < 0) b = a == 0 ? 1 : 0;
+            cmbPlayerNation.SelectedIndex = a;
+            cmbEnemyNation.SelectedIndex = b;
+            int mask = 0;
+            foreach (string id in NationCodes)
+            {
+                int index = Array.IndexOf(ModConfig.AiNations,id);
+                if (index >= 0) mask |= 1 << index;
+            }
+            aiNationMask &= mask;
+        }
+
+        private async System.Threading.Tasks.Task RefreshNations()
+        {
+            if (readingNations) return;
+            readingNations = true;
+            nationRefresh.Enabled = false;
+            lblStatus.Text = UiLanguage.Text("正在读取征服国家…","Reading campaign nations…");
+            try
+            {
+                bool english = UiLanguage.English;
+                var codes = await System.Threading.Tasks.Task.Run(() => {
+                    bool old = UiLanguage.English;
+                    try { UiLanguage.English = english; return ModBuilder.CampaignNations(_modDir); }
+                    finally { UiLanguage.English = old; }
+                });
+                if (IsDisposed) return;
+                string player = NationCodes[cmbPlayerNation.SelectedIndex], enemy = NationCodes[cmbEnemyNation.SelectedIndex];
+                if (initialCountries != null)
+                {
+                    player = initialCountries.PlayerNation;
+                    enemy = initialCountries.EnemyNation;
+                    aiNationMask = initialCountries.AiNationMask;
+                    initialCountries = null;
+                }
+                NationCodes = codes;
+                foreach (var combo in new[] { cmbPlayerNation,cmbEnemyNation })
+                {
+                    combo.Items.Clear();
+                    combo.Items.AddRange(Array.ConvertAll(codes,NationLabel));
+                }
+                SelectCountries(player,enemy);
+                lblStatus.ForeColor = Color.LightGreen;
+                lblStatus.Text = string.Format(UiLanguage.Text("已读取 {0} 个征服国家或阵营，请核对敌我选择。","Loaded {0} factions. Check player and enemy."),codes.Length);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                lblStatus.ForeColor = Color.Salmon;
+                lblStatus.Text = UiLanguage.Text("国家列表未更新，","Nation list unchanged. ") + ex.Message;
+            }
+            finally { readingNations = false; if (!IsDisposed) nationRefresh.Enabled = true; }
+        }
+        private ModConfig initialCountries;
+
+        private static readonly string[] KnownCodes = { "ger", "rus", "usa", "eng", "fin", "fra", "hun", "ita", "jap", "pol", "uk", "usaf", "allies", "axis", "ost", "gerita", "itahun", "frabri", "usuk", "enus" };
         private static string[] NationNames { get { return UiLanguage.English
             ? new[] { "Germany", "USSR", "USA", "Britain (ENG)", "Finland", "France", "Hungary", "Italy", "Japan", "Poland", "Britain (UK)", "USAF", "USSR / Britain / USAF", "Germany / Italy / Japan", "Germany / Hungary", "Germany / Italy", "Italy / Hungary", "France / Britain", "USAF / Britain", "ENG / USA" }
             : new[] { "德国", "苏联", "美国 (USA)", "英国 (ENG)", "芬兰", "法国", "匈牙利", "意大利", "日本", "波兰", "英国 (UK)", "美国 (USAF)", "苏联/英国/USAF", "德国/意大利/日本", "德国/匈牙利", "德国/意大利", "意大利/匈牙利", "法国/英国", "USAF/英国", "ENG/USA" }; } }
@@ -3551,13 +3758,25 @@ function ConquestWaves.UpdatePurchasePhase()
             BackColor = Color.FromArgb(30, 32, 36);
             ForeColor = Color.FromArgb(235, 238, 242);
 
+            initialCountries = ModInstallation.LoadConfig(_modDir);
+            if (Array.IndexOf(NationCodes,initialCountries.PlayerNation) < 0 ||
+                Array.IndexOf(NationCodes,initialCountries.EnemyNation) < 0)
+            {
+                var previous = new List<string>(NationCodes);
+                foreach (string id in new[] { initialCountries.PlayerNation, initialCountries.EnemyNation })
+                    if (!previous.Contains(id)) previous.Add(id);
+                NationCodes = previous.ToArray();
+            }
             BuildUI();
-            LoadConfigToUI(ModInstallation.LoadConfig(_modDir));
+            LoadConfigToUI(initialCountries);
+
             UpdateIntervalHint();
             UpdateWeaponModeUI();
             CheckPakStatus();
             Shown += delegate { CheckForUpdates(false); };
-            Shown += delegate {
+            Shown += async delegate {
+                await RefreshNations();
+                if (IsDisposed || initialCountries != null) return;
                 try
                 {
                     if (ModBuilder.NeedsSync(_modDir) && MessageBox.Show(this,
@@ -3638,9 +3857,15 @@ function ConquestWaves.UpdatePurchasePhase()
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
             })
             {
-                string[] labels = NationNames;
+                var indices = new List<int>();
                 var choices = new CheckedListBox { CheckOnClick = true, Bounds = new Rectangle(16, 18, 388, 142) };
-                for (int i = 0; i < ModConfig.AiNations.Length; i++) choices.Items.Add(labels[i], (aiNationMask & (1 << i)) != 0);
+                foreach (string id in NationCodes)
+                {
+                    int i = Array.IndexOf(ModConfig.AiNations,id);
+                    if (i < 0) continue;
+                    indices.Add(i);
+                    choices.Items.Add(NationLabel(id), (aiNationMask & (1 << i)) != 0);
+                }
                 var ok = new Button { Text = UiLanguage.Text("确定", "OK"), Bounds = new Rectangle(310, 222, 94, 29), DialogResult = DialogResult.OK };
                 dialog.AcceptButton = ok;
                 dialog.Controls.Add(choices);
@@ -3650,7 +3875,7 @@ function ConquestWaves.UpdatePurchasePhase()
                         "Select extra nations. Only units accepted by the availability check are considered. Spawn results are logged.") });
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 aiNationMask = 0;
-                foreach (int i in choices.CheckedIndices) aiNationMask |= 1 << i;
+                foreach (int i in choices.CheckedIndices) aiNationMask |= 1 << indices[i];
             }
         }
 
@@ -3750,14 +3975,19 @@ function ConquestWaves.UpdatePurchasePhase()
             var grpWep = CreateGroupBox(UiLanguage.Text("装备  /  分类倍率", "Equipment multipliers"), 442, 64, 418, 586);
             Controls.Add(grpWep);
 
-            grpWep.Controls.Add(new Label { Text = UiLanguage.Text("己方国家", "Player"), Location = new Point(14, 29), AutoSize = true });
-            grpWep.Controls.Add(new Label { Text = UiLanguage.Text("敌方国家", "Enemy"), Location = new Point(211, 29), AutoSize = true });
-            cmbPlayerNation = new ComboBox { Location = new Point(82, 25), Width = 116, DropDownStyle = ComboBoxStyle.DropDownList };
-            cmbEnemyNation = new ComboBox { Location = new Point(279, 25), Width = 122, DropDownStyle = ComboBoxStyle.DropDownList };
+            grpWep.Controls.Add(new Label { Text = UiLanguage.Text("己方", "Player"), Location = new Point(7, 29), AutoSize = true });
+            grpWep.Controls.Add(new Label { Text = UiLanguage.Text("敌方", "Enemy"), Location = new Point(166, 29), AutoSize = true });
+            cmbPlayerNation = new ComboBox { Location = new Point(55, 25), Width = 109, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbEnemyNation = new ComboBox { Location = new Point(221, 25), Width = 109, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbPlayerNation.DropDownWidth = cmbEnemyNation.DropDownWidth = 240;
             cmbPlayerNation.MaxDropDownItems = cmbEnemyNation.MaxDropDownItems = 20;
-            cmbPlayerNation.Items.AddRange(NationNames);
-            cmbEnemyNation.Items.AddRange(NationNames);
+            cmbPlayerNation.Items.AddRange(Array.ConvertAll(NationCodes,NationLabel));
+            cmbEnemyNation.Items.AddRange(Array.ConvertAll(NationCodes,NationLabel));
+            nationRefresh = new Button { Text = UiLanguage.Text("刷新国家","Refresh"), Bounds = new Rectangle(335,23,76,29),
+                FlatStyle=FlatStyle.Flat, BackColor=Color.FromArgb(46,112,96), ForeColor=Color.White, Enabled=!readingNations };
+            nationRefresh.FlatAppearance.BorderSize = 0;
+            nationRefresh.Click += async delegate { await RefreshNations(); };
+            grpWep.Controls.Add(nationRefresh);
             grpWep.Controls.Add(cmbPlayerNation);
             grpWep.Controls.Add(cmbEnemyNation);
             string[] tabs = UiLanguage.English
@@ -4019,8 +4249,12 @@ function ConquestWaves.UpdatePurchasePhase()
             };
             chooseOptions.Click += delegate { ChooseGameOptions(); };
             sections[2].Controls.Add(chooseOptions);
-            sections[2].Controls.Add(new Label { Text=UiLanguage.Text("检查已启用 MOD 与本 MOD 已生成文件的重叠情况。同路径可能是正常覆盖，无法判断所有脚本冲突。", "Scan active mods for overlapping files. Some overrides are intentional. Script conflicts may require manual review."),
-                ForeColor=muted, Bounds=new Rectangle(0,3,551,37) });
+            var clearCompat = new Button { Text=UiLanguage.Text("清理第三方兼容文件","Clear mod overrides"),
+                Bounds=new Rectangle(372,0,182,34),FlatStyle=FlatStyle.Flat };
+            clearCompat.Click += delegate { ClearCompatibility(); };
+            sections[2].Controls.Add(clearCompat);
+            sections[2].Controls.Add(new Label { Text=UiLanguage.Text("停用装备 MOD 前先退出游戏并清理兼容文件。", "Clear overrides before removing equipment mods."),
+                ForeColor=muted, Bounds=new Rectangle(0,3,365,40) });
             report=new TextBox { Multiline=true, ScrollBars=ScrollBars.Both, ReadOnly=true,BackColor=Color.FromArgb(38,42,49),ForeColor=ForeColor,
                 BorderStyle=BorderStyle.None, Bounds=new Rectangle(0,47,846,537), MaxLength=0, WordWrap=false };
             sections[2].Controls.Add(report);
@@ -4029,7 +4263,7 @@ function ConquestWaves.UpdatePurchasePhase()
         }
 
         private bool repeatScan;
-        private void ChooseGameOptions()
+        private async void ChooseGameOptions()
         {
             using (var picker = new OpenFileDialog
             {
@@ -4049,6 +4283,7 @@ function ConquestWaves.UpdatePurchasePhase()
                     string path = ModInstallation.UserPath(_modDir, GameProfiles.ChoiceFile);
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     File.WriteAllText(path, picker.FileName, Encoding.UTF8);
+                    await RefreshNations();
                     RefreshMods();
                 }
                 catch (Exception ex)
@@ -4271,8 +4506,7 @@ function ConquestWaves.UpdatePurchasePhase()
             modes[3].SelectedIndex = cfg.SplitArtyRange ? 1 : 0;
             modes[4].SelectedIndex = cfg.SplitArtyAcc ? 1 : 0;
             modes[5].SelectedIndex = cfg.SplitArtyReload ? 1 : 0;
-            cmbPlayerNation.SelectedIndex = Math.Max(0, Array.IndexOf(NationCodes, cfg.PlayerNation));
-            cmbEnemyNation.SelectedIndex = Math.Max(0, Array.IndexOf(NationCodes, cfg.EnemyNation));
+            SelectCountries(cfg.PlayerNation, cfg.EnemyNation);
 
             numPTankRange.Value = (decimal)cfg.PlayerTankRange;
             numPTankAcc.Value = (decimal)cfg.PlayerTankAcc;
@@ -4388,7 +4622,27 @@ function ConquestWaves.UpdatePurchasePhase()
             ApplySettings(false);
         }
 
-        private string ApplyWithProgress(ModConfig cfg)
+        private void ClearCompatibility()
+        {
+            var games = Process.GetProcessesByName("call_to_arms");
+            foreach (var game in games) game.Dispose();
+            if (games.Length != 0) {
+                MessageBox.Show(this, UiLanguage.Text("请先完全退出游戏。","Exit the game first."));
+                return;
+            }
+            if (MessageBox.Show(this,UiLanguage.Text(
+                "按已保存的参数和原版资源重建本 MOD，清除生成的第三方兼容文件。保留个人设置，不修改其他 MOD 和存档。继续吗？",
+                "Rebuild this mod from base resources and saved settings? Generated third-party overrides will be cleared. Saved preferences, other mods and campaigns are preserved."),
+                Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try {
+                string result = ApplyWithProgress(null, true);
+                RefreshMods();
+                MessageBox.Show(this, UiLanguage.Text("已按原版重建。更换 MOD 后请刷新国家并重新应用。","Rebuilt for standalone use. Refresh nations and reapply after switching mods.") + Environment.NewLine + result);
+            }
+            catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error); }
+        }
+
+        private string ApplyWithProgress(ModConfig cfg, bool baseOnly = false)
         {
             bool english = UiLanguage.English;
             string result = null;
@@ -4418,6 +4672,7 @@ function ConquestWaves.UpdatePurchasePhase()
                             try
                             {
                                 UiLanguage.English = english;
+                                if (baseOnly) return ModBuilder.ClearCompatibility(_modDir, updates.Report);
                                 return ModBuilder.ApplyAll(_modDir, cfg, updates.Report);
                             }
                             finally { UiLanguage.English = savedLanguage; }
@@ -4434,6 +4689,7 @@ function ConquestWaves.UpdatePurchasePhase()
 
         private void ApplySettings(bool launch)
         {
+            if (readingNations) { lblStatus.Text = UiLanguage.Text("请等待国家读取完成后再应用。","Wait for the nation list before applying."); return; }
             try
             {
                 ModConfig cfg = ReadConfigFromUI();
