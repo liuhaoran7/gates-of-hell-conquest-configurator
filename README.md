@@ -4,7 +4,15 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 [Steam 创意工坊 / Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858269020)
 
-## v1.0.10 · 重新启用或切换 MOD 前先清理
+## v1.0.11 · 更新 MOD 或配置器后请重新应用
+
+MOD 或配置器任一更新后，即使参数没变，也请完全退出游戏，打开最新版配置器，点击「保存并应用到 Mod」，成功后再启动游戏。Steam 更新可能覆盖已生成的文件，工具里显示的倍率可能与游戏实际值不同。仅更新版本、未切换 MOD 时无需清理。
+
+**Reapply after any mod or tool update**
+
+After any mod or configurator update, exit the game, open the latest tool and click Save and Apply even if your settings have not changed. Restart after success. Steam can overwrite generated files while saved values stay the same. No cleanup is needed for updates alone.
+
+## 重新启用或切换 MOD 前先清理
 
 用过第三方 MOD（如 West-81、Valour）后，重新启用本 MOD 或原组合、换用其他 MOD、改回单独使用本 MOD 前，都要先清理。旧文件可能导致闪退，单点「刷新国家」无法清除。
 1. 完全退出游戏。打开 ModConfigurator.exe，点首页顶部「清理第三方兼容文件」并确认。即使已闪退、启用列表为空也能清理。保留已保存的设置，不改其他 MOD 和存档。

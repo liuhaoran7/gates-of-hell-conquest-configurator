@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.10.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.11.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
@@ -3096,6 +3096,37 @@ function ConquestWaves.UpdatePurchasePhase()
             return (double.Parse(value, CultureInfo.InvariantCulture) * factor).ToString("0.######", CultureInfo.InvariantCulture);
         }
 
+        // Expand only the active gun's indirect-fire presets. Never change a shared
+        // definition: the opposing side may use the same preset at a different range.
+        private static string ScaleIndirectArc(string gun, string presets, double scale)
+        {
+            if (scale <= 1 || String.IsNullOrEmpty(presets)) return gun;
+            const string arc = @"\(\s*""(artillery_firing_arc|curved_firing_arc)""\s*\)";
+            const string battery = @"\(\s*""((?:medium|heavy|super_heavy)_artillery)""\s*\)";
+            const string gravity = @"(\{gravity\s+)(\d+(?:\.\d+)?)(?=\s*\})";
+            const RegexOptions ic = RegexOptions.IgnoreCase;
+            if (!Regex.IsMatch(gun, arc + "|" + battery, ic)) return gun;
+
+            string clean = Regex.Replace(presets, @";[^\r\n]*", "");
+            MatchEvaluator expand = call => {
+                string name = Regex.Escape(call.Groups[1].Value);
+                Match def = Regex.Match(clean, @"(?ims)^[ \t]*\(define\s+""" + name +
+                    @"""[ \t]*\r?\n(.*?)^\)[ \t]*\r?$");
+                if (!def.Success) return call.Value;
+                string body = def.Groups[1].Value.Trim();
+                if (body.Contains("%") || body.Contains("(define") ||
+                    !(Regex.IsMatch(body, arc, ic) || Regex.IsMatch(body, gravity, ic))) return call.Value;
+                return body;
+            };
+            string expanded = Regex.Replace(gun, battery, expand, ic);
+            expanded = Regex.Replace(expanded, arc, expand, ic);
+            if (!Regex.IsMatch(expanded, gravity, ic)) return gun;
+            // Also scale explicit gravity overrides, e.g. StuH 42 and special shells.
+            expanded = Regex.Replace(expanded, gravity,
+                m => m.Groups[1].Value + ScaleGameNumber(m.Groups[2].Value, 1.0 / scale), ic);
+            return Regex.Replace(expanded, @"(\{unlimitedRangeTPC\s+)0(?=\s*\})", "${1}1", ic);
+        }
+
         private static string TransformGunText(string txt, double rangeScale, double accScale, double reloadScale, string presets, bool ground, bool zero)
         {
             // Keep disabled preset calls disabled when expanding into multiple lines.
@@ -3188,6 +3219,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 });
             }
 
+            if (!ground) result = ScaleIndirectArc(result, presets, rangeScale);
             return Regex.Replace(result, @"\x00(\d+)\x00", delegate(Match token)
             {
                 return comments[int.Parse(token.Groups[1].Value, CultureInfo.InvariantCulture)];
@@ -4269,9 +4301,9 @@ function ConquestWaves.UpdatePurchasePhase()
                 Font=new Font(Font.FontFamily,9,FontStyle.Bold),
                 Text=UiLanguage.Text("用过第三方 MOD？重新启用、换用其他 MOD 或改回单独使用前，请先退出游戏并清理。",
                     "Used other mods? Exit and clear before re-enabling, switching or returning to this mod alone.") });
-            cleanupBar.Controls.Add(new Label { Bounds=new Rectangle(202,27,638,22), ForeColor=Color.FromArgb(245,222,183),
-                Text=UiLanguage.Text("清理保留已保存的设置。进游戏应用新顺序并退出，再刷新国家、核对双方并保存应用。",
-                    "Saved settings stay. Apply the load order in game, exit, refresh nations, then Save and Apply.") });
+            cleanupBar.Controls.Add(new Label { Bounds=new Rectangle(202,27,638,22), ForeColor=Color.FromArgb(255,211,125),
+                Text=UiLanguage.Text("MOD 或配置器更新后，即使参数没变，也请退出游戏，重新点击「保存并应用到 Mod」。",
+                    "After any mod or tool update, exit the game and click Save and Apply, even if settings are unchanged.") });
             Controls.Add(cleanupBar);
             sections[2].Controls.Add(new Label { Text=UiLanguage.Text("仅刷新国家不会清理旧文件。若启用时闪退，可退出游戏后直接点上方清理按钮。",
                 "Refreshing nations leaves old files in place. After a crash, exit the game and clear overrides above."),
