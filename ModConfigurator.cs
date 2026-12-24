@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.11.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.12.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
@@ -876,7 +876,7 @@ namespace ConquestModConfigurator
                 if (inputs.Order.Contains("mod_2537987794"))
                     throw new InvalidOperationException(UiLanguage.Text("Valour 与 West-81 的碰撞标签共 33 个，上限 32。请只启用其中一个，并完全重启游戏。","Valour and West-81 require 33 collision tags together (limit 32). Enable only one and fully restart the game."));
 
-                inputs.Log.AppendLine("West-81: " + gameLogicPak);
+                inputs.Log.AppendLine("West-81: " + inputs.WestLogic);
             }
             ApplyAllies(modDir,inputs,cfg);
             ApplyBattle(modDir,inputs,cfg);
@@ -1100,6 +1100,22 @@ namespace ConquestModConfigurator
                     text = text.Insert(position.Index, start + "\r\n" + region.Value + "\r\n" + end + "\r\n");
             }
             text = Regex.Replace(text, @"(?ms)^; CC West regions begin.*?^; CC West regions end\r?\n", "");
+            if (scan.PreparingActivation)
+            {
+                // Provide valid fallback maps before the first load-order scan.
+                // The next normal application replaces these with the selected mod's pools.
+                var extra = new StringBuilder();
+                foreach (string name in new[] { "Europe", "Asia", "Test" })
+                {
+                    if (Regex.IsMatch(text, @"(?m)^\s*\{" + name + @"\b")) continue;
+                    string from = name == "Asia" ? "Ostfront" : "West";
+                    Match region = Regex.Match(text, @"(?ms)^\t\{" + from + @"\s+\{Maps\b.*?^\t\}");
+                    if (region.Success) extra.AppendLine(region.Value.Replace("{" + from, "{" + name));
+                }
+                Match pos = Regex.Match(text, @"(?m)^\}\s*\{Duration\b");
+                if (pos.Success && extra.Length > 0)
+                    text = text.Insert(pos.Index, "; CC West regions begin\r\n" + extra + "; CC West regions end\r\n");
+            }
             if (scan.WestLogic != null && scan.MapPoints != null)
             {
                 string regions = Regex.Replace(scan.MapPoints, @";[^\r\n]*", "");
@@ -1332,7 +1348,7 @@ namespace ConquestModConfigurator
                 }
             }
             private const string GroundPrefix = "set/stuff/reactive/";
-            public bool ScanArmor, ScanWeather;
+            public bool ScanArmor, ScanWeather, PreparingActivation;
             public readonly Dictionary<string,string> Research = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             public readonly List<string> Order = new List<string>();
             public readonly Dictionary<string,string> WeatherPresets = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -1817,7 +1833,8 @@ namespace ConquestModConfigurator
             if (File.Exists(manifest)) owned.UnionWith(File.ReadAllLines(manifest));
             var files = new List<string>();
             int third = 0;
-            if (cfg.ArmorEnabled(0))
+            // Do not reintroduce WWII vehicles before a conversion has loaded.
+            if (!scan.PreparingActivation && cfg.ArmorEnabled(0))
             {
                 foreach (var kv in scan.Vehicles)
                 {
@@ -2423,7 +2440,11 @@ function ConquestWaves.UpdatePurchasePhase()
             scan.ReadMods(modDir, pak);
             if (scan.LoadOrderWarning != null || scan.Order.Count != scan.Mods + 1) return false;
             string log = Path.Combine(modDir, "mod_scan.log");
-            if (!File.Exists(log)) return scan.Mods > 0;
+            if (!File.Exists(log)) return scan.Mods > 0 ||
+                (ModInstallation.WorkshopSteamApps(modDir) != null && File.Exists(ModInstallation.UserPath(modDir, "mod_config.ini")));
+            if (File.Exists(Path.Combine(modDir, "resource", "set", "stuff", "gun", ".presets"))) return true;
+            // Steam can restore a new mod.info while leaving an old scan log and custom settings.
+            if (File.GetLastWriteTimeUtc(Path.Combine(modDir, "mod.info")) > File.GetLastWriteTimeUtc(log)) return true;
             string marker = "ActiveMods-v2 " + string.Join("|", scan.Order.ToArray());
             foreach (string line in File.ReadLines(log))
                 if (line == marker) return false;
@@ -2442,9 +2463,11 @@ function ConquestWaves.UpdatePurchasePhase()
             }
             scan.ReadPak(pakPath, "", "base");
             scan.ReadLooseWeather(Path.GetDirectoryName(pakPath), "base");
+            scan.PreparingActivation = baseOnly;
             if (baseOnly)
                 scan.Order.Add(ModInstallation.WorkshopSteamApps(modDir) == null ? new DirectoryInfo(modDir).Name : "mod_" + ModInstallation.WorkshopItem);
             else scan.ReadMods(modDir, pakPath);
+            if (scan.Order.Count == 0) scan.PreparingActivation = true;
             return scan;
         }
 
@@ -2457,7 +2480,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 ModConfig.LoadIni(Path.Combine(modDir, "mod_config.ini"));
             var oldExtras = new Lazy<Dictionary<string,string>>(() => ExtraFingerprints(previous, scan));
             var shippedExtras = new Lazy<Dictionary<string,string>>(() => ExtraFingerprints(shipped, scan));
-            string vision = BuildVision(scan, cfg);
+            string vision = scan.PreparingActivation ? null : BuildVision(scan, cfg);
             string visionPath = Path.Combine(modDir, "resource", "set", "vision", "vision_fields.inc");
             bool previousVision = File.Exists(visionPath);
             if (previousVision && !File.ReadAllText(visionPath, GunScan.Bytes).StartsWith("; Generated by ConquestModConfigurator - vision"))
@@ -2580,7 +2603,8 @@ function ConquestWaves.UpdatePurchasePhase()
             if (scan.Skipped > 0)
                 summary += UiLanguage.Text("\r\n保留自定义文件并跳过的项目数 ", "\r\nSkipped overrides to preserve custom files ") + scan.Skipped;
             scan.Log.AppendLine(summary);
-            scan.Log.AppendLine("ActiveMods-v2 " + string.Join("|", scan.Order.ToArray()));
+            scan.Log.AppendLine(scan.PreparingActivation ? "AwaitingActivation" :
+                "ActiveMods-v2 " + string.Join("|", scan.Order.ToArray()));
             foreach (string warning in scan.Warnings) scan.Log.AppendLine(UiLanguage.Text("注意 ", "Notice ") + warning);
             File.WriteAllText(Path.Combine(modDir, "mod_scan.log"), scan.Log.ToString(), Encoding.UTF8);
             if (scan.Warnings.Count > 0) summary += "\r\n" + scan.Warnings[0];
@@ -2936,11 +2960,15 @@ function ConquestWaves.UpdatePurchasePhase()
             string presetsContent;
             rawGuns.TryGetValue(".presets", out presetsContent);
             rawGuns.Remove(".presets");
+            // Never shadow another pack's gun.pattern dependencies with a global .presets.
+            var penetration = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             if (presetsContent != null && rangeChanged)
-            {
-                string safePresets = PatchPenetrationPresets(presetsContent);
-                File.WriteAllText(Path.Combine(gunDir, ".presets"), safePresets, GunScan.Bytes);
-            }
+                foreach (var def in Definitions(presetsContent))
+                    if (Regex.IsMatch(def.Key, @"^penetration_(short|medium|long)$"))
+                    {
+                        string patched = PatchPenetrationPresets(def.Value);
+                        if (patched != def.Value) penetration[def.Key] = patched;
+                    }
 
             var parentMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var directNation = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -3016,6 +3044,8 @@ function ConquestWaves.UpdatePurchasePhase()
                     }
                     else scan.Log.AppendLine(UiLanguage.Text("无独立穿深表或继承 ", "No independent penetration values or uses inherited data ") + name);
                 }
+                if (!ground && !IsNearOne(rangeScale) && penetration.Count != 0)
+                    modified = InlinePenetration(modified, penetration);
                 if (!modified.Equals(txt, StringComparison.Ordinal))
                 {
                     string output = Path.Combine(ground ? root : gunDir, name);
@@ -3029,6 +3059,23 @@ function ConquestWaves.UpdatePurchasePhase()
             }
 
             return written;
+        }
+
+        private static string InlinePenetration(string text, Dictionary<string,string> definitions)
+        {
+            // Substitute after range and penetration scaling. Keep unsupported macro calls intact.
+            return Regex.Replace(text, @";[^\r\n]*|\(\s*""(penetration_(?:short|medium|long))""((?:\s+\w+\s*\([^();]*\))+)\s*\)", m => {
+                string body;
+                if (m.Value[0] == ';' || !definitions.TryGetValue(m.Groups[1].Value, out body)) return m.Value;
+                var args = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                foreach (Match arg in Regex.Matches(m.Groups[2].Value, @"(\w+)\s*\(([^()]*)\)"))
+                    args[arg.Groups[1].Value] = arg.Groups[2].Value.Trim();
+                string result = Regex.Replace(body, @"%(\w+)", token => {
+                    string value;
+                    return args.TryGetValue(token.Groups[1].Value, out value) && value.Length != 0 ? value : token.Value;
+                });
+                return result.Contains("%") ? m.Value : result;
+            }, RegexOptions.IgnoreCase);
         }
 
         private static string PatchPenetrationPresets(string presets)
@@ -3561,9 +3608,9 @@ function ConquestWaves.UpdatePurchasePhase()
                 armorOther[i].AccessibleName = labels[i] + UiLanguage.Text("敌方", "Enemy");
                 mode.SelectedIndexChanged += delegate { UpdateWeaponModeUI(); };
             }
-            armorPanel.Controls.Add(new Label { Text = UiLanguage.Text("倍率范围 0.25～20，设为 1 可恢复原值。", "Range 0.25–20. Set to 1 to restore the base value."), Location = new Point(7, 170),
+            armorPanel.Controls.Add(new Label { Text = UiLanguage.Text("装甲默认全阵营 1 倍。调高后保存应用即可增强。", "Armor defaults to 1× for all. Raise it and apply to boost."), Location = new Point(7, 170),
                 AutoSize = true, ForeColor = Color.FromArgb(245,185,70) });
-            armorPanel.Controls.Add(new Label { Text = UiLanguage.Text("装甲按地面载具原有各部位的厚度同比调整。穿深只修改已识别的穿深表，不调整爆炸伤害。\r\n\r\n缴获后仍按原国家计算。共用同一配置的单位会一起变化。", "Armor scales each part of a ground vehicle. Penetration changes supported tables only.\r\n\r\nCaptured equipment retains its original nation. Shared data may affect multiple units."),
+            armorPanel.Controls.Add(new Label { Text = UiLanguage.Text("倍率范围 0.25～20。旧设置会保留，如需原值，请把装甲设为全阵营 1 倍并保存应用。穿深不影响爆炸伤害。\r\n\r\n缴获后仍按原国家计算。共用同一配置的单位会一起变化。", "Range 0.25–20. Saved choices carry over. To restore armor, set All nations to 1× and apply.\r\n\r\nCaptured equipment retains its original nation. Shared data may affect multiple units."),
                 Location = new Point(7, 199), Size = new Size(382,85), ForeColor = Color.FromArgb(190,200,210) });
         }
         private readonly Label[] weaponLabels = new Label[5];
@@ -3812,8 +3859,8 @@ function ConquestWaves.UpdatePurchasePhase()
                 try
                 {
                     if (ModBuilder.NeedsSync(_modDir) && MessageBox.Show(this,
-                        UiLanguage.Text("当前启用的 MOD 与上次应用记录不一致。现在按加载顺序重新扫描并应用当前配置吗？\r\n若准备重新启用或更换 MOD，请选“否”，先点首页的清理按钮。",
-                        "The active mods differ from the last application. Rescan in load order and apply the current settings now?\r\nPlanning to re-enable or switch mods? Choose No and clear overrides first."),
+                        UiLanguage.Text("MOD 已更新或启用列表已变化。现在重新扫描并应用已保存的配置吗？\r\n装甲默认全阵营 1 倍。旧版保存的 2 倍等设置仍会生效。如需调整，请选“否”，在「装备与视野 → 装甲」检查后再保存应用。\r\n若准备重新启用或更换 MOD，请选“否”，先点首页的清理按钮。",
+                        "Mod files or the load order changed. Rescan and apply saved settings now?\r\nArmor defaults to 1× for all. Saved overrides such as 2× still apply. Choose No to review Equipment and Sight → Armor before applying.\r\nPlanning to re-enable or switch mods? Choose No and clear overrides first."),
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
                         ApplySettings(false);
@@ -4302,8 +4349,8 @@ function ConquestWaves.UpdatePurchasePhase()
                 Text=UiLanguage.Text("用过第三方 MOD？重新启用、换用其他 MOD 或改回单独使用前，请先退出游戏并清理。",
                     "Used other mods? Exit and clear before re-enabling, switching or returning to this mod alone.") });
             cleanupBar.Controls.Add(new Label { Bounds=new Rectangle(202,27,638,22), ForeColor=Color.FromArgb(255,211,125),
-                Text=UiLanguage.Text("MOD 或配置器更新后，即使参数没变，也请退出游戏，重新点击「保存并应用到 Mod」。",
-                    "After any mod or tool update, exit the game and click Save and Apply, even if settings are unchanged.") });
+                Text=UiLanguage.Text("装甲默认全阵营 1 倍，旧设置会保留。MOD 或工具更新后请退出游戏，核对倍率并重新保存应用。",
+                    "Armor defaults to 1× for all. After mod or tool updates, exit, check saved values and Save and Apply.") });
             Controls.Add(cleanupBar);
             sections[2].Controls.Add(new Label { Text=UiLanguage.Text("仅刷新国家不会清理旧文件。若启用时闪退，可退出游戏后直接点上方清理按钮。",
                 "Refreshing nations leaves old files in place. After a crash, exit the game and clear overrides above."),
@@ -4684,13 +4731,13 @@ function ConquestWaves.UpdatePurchasePhase()
                 return;
             }
             if (MessageBox.Show(this,UiLanguage.Text(
-                "旧兼容文件可能导致启用时闪退。清理会按原版资源和已保存的设置重建本 MOD，不修改其他 MOD 或存档。继续吗？",
-                "Old overrides may cause a crash on activation. Clear them and rebuild from base resources and saved settings? Other mods and saves are untouched."),
+                "清理会暂时移除装甲和视野覆盖，保留已保存的参数，不修改其他 MOD 或存档。可与 West-81 同时启用，随后重新应用参数。继续吗？",
+                "Clear compatibility files and temporarily remove armor and sight overrides? Settings, other mods and saves are preserved. Enable both mods together, then reapply."),
                 Text,MessageBoxButtons.YesNo,MessageBoxIcon.Question) != DialogResult.Yes) return;
             try {
                 string result = ApplyWithProgress(null, true);
                 if (report.Visible) RefreshMods();
-                MessageBox.Show(this, UiLanguage.Text("清理完成。请先在游戏里应用新顺序，本 MOD 放最后。退出游戏后刷新国家，核对双方并保存应用。","Cleanup complete. Apply the load order in game with this mod last. Exit, refresh nations, check both sides and click Save and Apply.") + Environment.NewLine + result);
+                MessageBox.Show(this, UiLanguage.Text("清理完成。现在可同时启用 West-81 等模组和本 MOD，本 MOD 放最后。应用后退出游戏，核对国家并保存应用，以恢复装甲和视野设置。","Enable other mods and this mod together, with this mod last. Apply in game, exit, check nations and click Save and Apply to restore armor and sight settings.") + Environment.NewLine + result);
             }
             catch (Exception ex) { MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error); }
         }

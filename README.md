@@ -4,13 +4,17 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 [Steam 创意工坊 / Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858269020)
 
-## v1.0.11 · 更新 MOD 或配置器后请重新应用
+## v1.0.12 · 装甲默认 1 倍，更新后请重新应用
 
-MOD 或配置器任一更新后，即使参数没变，也请完全退出游戏，打开最新版配置器，点击「保存并应用到 Mod」，成功后再启动游戏。Steam 更新可能覆盖已生成的文件，工具里显示的倍率可能与游戏实际值不同。仅更新版本、未切换 MOD 时无需清理。
+全阵营装甲厚度默认 1 倍，不再附带德国装甲覆盖。MOD 或工具更新后请退出游戏，打开新版配置器，核对「装备与视野 → 装甲」，重新点「保存并应用到 Mod」。旧版个人设置会保留。要恢复原始装甲，选「全阵营」并设为 1 倍。需要增强时再调高并应用。
 
-**Reapply after any mod or tool update**
+支持同时启用 West-81 和本 MOD，本 MOD 放最后。首次启用后退出游戏，再用工具应用。切换 MOD 前仍需先清理旧兼容文件。
 
-After any mod or configurator update, exit the game, open the latest tool and click Save and Apply even if your settings have not changed. Restart after success. Steam can overwrite generated files while saved values stay the same. No cleanup is needed for updates alone.
+**Armor defaults to 1× for all nations. Reapply after updates.**
+
+Armor defaults to 1× for all nations. No German armor overrides are bundled. After a mod or tool update, exit the game, check Equipment and Sight → Armor in the latest tool, then click Save and Apply. Saved settings carry over. Select All nations and 1× for original armor, or raise the multiplier to generate stronger armor.
+
+Enable West-81 and this mod together, with this mod last. Exit and apply settings in the tool. Clear old overrides before switching mods.
 
 ## 重新启用或切换 MOD 前先清理
 
