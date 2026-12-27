@@ -4,6 +4,12 @@ A standalone Windows configuration tool for **Conquest Configurator - Campaign, 
 
 [Steam 创意工坊 / Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3858269020)
 
+## v1.0.13 · 自定义作战规模
+
+在「征服设置 → 战役据点数」分别设置小、中、大、非常大四档，默认 6、9、12、18，不含总部。保存应用后新建征服。过多据点可能重叠，游戏上限待验证。
+
+Set campaign points under Campaign for Small, Medium, Large and Very Large. Defaults are 6, 9, 12 and 18, excluding HQs. Apply before starting a new campaign. Large layouts may overlap. Game limits are untested.
+
 ## v1.0.12 · 装甲默认 1 倍，更新后请重新应用
 
 全阵营装甲厚度默认 1 倍，不再附带德国装甲覆盖。MOD 或工具更新后请退出游戏，打开新版配置器，核对「装备与视野 → 装甲」，重新点「保存并应用到 Mod」。旧版个人设置会保留。要恢复原始装甲，选「全阵营」并设为 1 倍。需要增强时再调高并应用。

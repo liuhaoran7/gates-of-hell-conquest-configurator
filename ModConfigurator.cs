@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.12.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.13.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 namespace ConquestModConfigurator
 {
@@ -266,6 +266,18 @@ namespace ConquestModConfigurator
         public const int MaxRangeAccuracy = 20;
         public static int StatLimit(int index) { return index % 3 == 2 ? 5 : MaxRangeAccuracy; }
         // Conquest AI
+        public static readonly string[] SizeNames = { "Short", "Normal", "Long", "VeryLong" };
+        public static readonly int[][] DefaultColumns = {
+            new[] {1,1,2,1,1}, new[] {1,2,3,2,1}, new[] {1,2,3,3,2,1}, new[] {2,3,4,4,3,2}
+        };
+        public static readonly int[] DefaultPoints = { 6, 9, 12, 18 };
+        public readonly int[] CampaignPoints = (int[])DefaultPoints.Clone();
+
+        public static int LimitPoints(int index, int value)
+        {
+            return Math.Max(DefaultColumns[index].Length, value);
+        }
+
         public int DefenseMinutes = 30, EnemyUnitLimit = 0;
         public bool DisableMapHaze;
         public int AllyRank, AllyTanks;
@@ -394,6 +406,8 @@ namespace ConquestModConfigurator
             var sb = new StringBuilder();
             sb.AppendLine("; Conquest Horde & Weapon Mod Config");
             sb.AppendLine("DefenseMinutes=" + DefenseMinutes);
+            for (int i = 0; i < SizeNames.Length; i++)
+                sb.AppendLine("CampaignPoints" + SizeNames[i] + "=" + CampaignPoints[i]);
             sb.AppendLine("DisableMapHaze=" + (DisableMapHaze ? "1" : "0"));
             sb.AppendLine("EnemyUnitLimit=" + EnemyUnitLimit);
             sb.AppendLine("AllyRank=" + AllyRank);
@@ -506,6 +520,13 @@ namespace ConquestModConfigurator
                 switch (key)
                 {
                     case "DisableMapHaze": cfg.DisableMapHaze = val=="1" || val.Equals("true",StringComparison.OrdinalIgnoreCase); break;
+                    case "CampaignPointsShort":
+                    case "CampaignPointsNormal":
+                    case "CampaignPointsLong":
+                    case "CampaignPointsVeryLong":
+                        int size = Array.IndexOf(SizeNames, key.Substring("CampaignPoints".Length));
+                        if (int.TryParse(val, out n)) cfg.CampaignPoints[size] = LimitPoints(size, n);
+                        break;
                     case "DefenseMinutes": if (int.TryParse(val, out n)) cfg.DefenseMinutes = Math.Max(1, Math.Min(180,n)); break;
                     case "EnemyUnitLimit": if (int.TryParse(val, out n)) cfg.EnemyUnitLimit = Math.Max(0, Math.Min(999999,n)); break;
                     case "AllyRank": if (int.TryParse(val,out n)) cfg.AllyRank=Math.Max(0,Math.Min(8,n)); break;
@@ -893,7 +914,7 @@ namespace ConquestModConfigurator
 
             // 4. Update properties/resupply.inc (Ammo Truck Radius & Unlimited Ammo)
             ApplyResupplyConfig(modDir, propertiesPak, cfg, inputs);
-            SyncPacific(modDir, inputs);
+            SyncPacific(modDir, inputs, cfg);
 
             // 5. Update runtime_config.lua (Conquest AI scale, waves, interval, bias)
             ApplyRuntimeConfig(modDir, inputs.WestLogic ?? gameLogicPak, cfg);
@@ -1084,7 +1105,7 @@ namespace ConquestModConfigurator
             return txt;
         }
 
-        private static void SyncPacific(string dir, GunScan scan)
+        private static void SyncPacific(string dir, GunScan scan, ModConfig cfg)
         {
             string path = Path.Combine(dir, "resource", "set", "dynamic_campaign", "map_points.set");
             if (!File.Exists(path)) return;
@@ -1137,7 +1158,95 @@ namespace ConquestModConfigurator
                 if (pos.Success && extra.Length > 0)
                     text = text.Insert(pos.Index, "; CC West regions begin\r\n" + extra + "; CC West regions end\r\n");
             }
+            text = SetCampaignPoints(text, cfg);
             if (original != text) File.WriteAllText(path, text, GunScan.Bytes);
+        }
+
+        private static string ResizeCampaignLayout(string layout, int columnCount, int rows)
+        {
+            const string marker = "; CC extra campaign point";
+            bool expanded = layout.Contains(marker);
+            bool expand = rows > 0;
+            if (!expand && !expanded) return layout;
+            layout = Regex.Replace(layout, @"(?m)^[ \t]*\{point_[^\r\n]*; CC extra campaign point\r?\n", "");
+            // The original columns have 3, 4 or 5 rows. Keep their x coordinates and terrain.
+            return Regex.Replace(layout, @"(?m)^([ \t]*)\{point_(\d+)_(\d+)\s+""(\w+)""\s+([\d.]+)\s+([\d.]+)\}([^\r\n]*)", m => {
+                int column = int.Parse(m.Groups[2].Value);
+                int row = int.Parse(m.Groups[3].Value);
+                int original = Math.Min(5, 2 + Math.Min(column, columnCount + 1 - column));
+
+                int offset = expand ? 0 : 5 - original;
+                string y = expand ? ((row - 0.5) / rows).ToString("0.##########", CultureInfo.InvariantCulture) :
+                    ((2 * row - 1 + offset) / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
+                string line = m.Value.Remove(m.Groups[6].Index - m.Index, m.Groups[6].Length)
+                    .Insert(m.Groups[6].Index - m.Index, y);
+                if (!expand || row != original) return line;
+                var lines = new StringBuilder(line);
+                for (int extra = original + 1; extra <= rows; extra++)
+                {
+                    string terrain = extra == rows ? "desert" : "wood";
+                    lines.Append((layout.Contains("\r\n") ? "\r\n" : "\n") + m.Groups[1].Value +
+                        string.Format(CultureInfo.InvariantCulture, "{{point_{0}_{1} \"{2}\" {3} {4:0.##########}}} {5}",
+                            column, extra, terrain, m.Groups[5].Value, (extra - 0.5) / rows, marker));
+                }
+                return lines.ToString();
+            });
+        }
+
+        private static string SetCampaignPoints(string text, ModConfig cfg)
+        {
+            for (int i = 0; i < ModConfig.SizeNames.Length; i++)
+            {
+                string name = ModConfig.SizeNames[i];
+                Match block = Regex.Match(text, @"(?ms)^[ \t]*\{" + name + @"\s+\{Enablecount\s+([\d \t]+)\}.*?\{hq_b\b");
+                if (!block.Success) throw new InvalidDataException("map_points.set: " + name);
+                int[] columns = (int[])ModConfig.DefaultColumns[i].Clone();
+                int target = ModConfig.LimitPoints(i, cfg.CampaignPoints[i]);
+                int stockLimit = columns.Length == 5 ? 19 : 24;
+                int rows = target > stockLimit ? Math.Max(5, 1 + (target - 1) / columns.Length) : 0;
+                string layout = ResizeCampaignLayout(block.Value, columns.Length, rows);
+                if (rows > 0)
+                {
+                    int remainder = target % columns.Length;
+                    int first = (columns.Length - remainder) / 2;
+                    for (int col = 0; col < columns.Length; col++)
+                        columns[col] = target / columns.Length + (col >= first && col < first + remainder ? 1 : 0);
+                }
+                int[] capacity = new int[columns.Length];
+                foreach (Match point in Regex.Matches(layout, @"\{point_(\d+)_\d+\b"))
+                {
+                    int col = int.Parse(point.Groups[1].Value) - 1;
+                    if (col >= 0 && col < capacity.Length) capacity[col]++;
+                }
+                int total = 0;
+                for (int col = 0; col < columns.Length; col++)
+                {
+                    if (capacity[col] < columns[col] || (rows > 0 && capacity[col] != rows)) throw new InvalidDataException("map_points.set: " + name);
+                    total += columns[col];
+                }
+                // Keep the stock layout at default values and balance both sides of the front.
+                while (total != target)
+                {
+                    int step = target > total ? 1 : -1;
+                    int best = -1;
+                    for (int col = 0; col < columns.Length; col++)
+                    {
+                        int next = columns[col] + step;
+                        if (next < 1 || next > capacity[col]) continue;
+                        if (best < 0 || step * (columns[col] - columns[best]) < 0 ||
+                            (columns[col] == columns[best] && step * (capacity[col] - capacity[best]) > 0))
+                            best = col;
+                    }
+                    if (best < 0) throw new InvalidDataException("map_points.set: " + name);
+                    columns[best] += step;
+                    total += step;
+                }
+                Group values = block.Groups[1];
+                layout = layout.Remove(values.Index - block.Index, values.Length)
+                    .Insert(values.Index - block.Index, string.Join(" ", columns));
+                text = text.Remove(block.Index, block.Length).Insert(block.Index, layout);
+            }
+            return text;
         }
 
         private static void ApplyResupplyConfig(string modDir, string propertiesPak, ModConfig cfg, GunScan scan)
@@ -3877,6 +3986,51 @@ function ConquestWaves.UpdatePurchasePhase()
         private bool aiRatioEnabled;
         private int aiTankPercent, aiGunPercent, aiInfantryPercent, aiNationMask;
 
+        private readonly int[] campaignPoints = new int[4];
+        private Button pointsButton;
+
+        private void UpdatePointsButton()
+        {
+            pointsButton.Text = UiLanguage.Text("战役据点数", "Campaign points") + "   " + string.Join(" / ", campaignPoints);
+        }
+
+        private void EditCampaignPoints()
+        {
+            using (var dialog = new Form {
+                Text = UiLanguage.Text("作战规模 · 战役据点数", "Operation size · Campaign points"),
+                ClientSize = new Size(420, 276), StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
+            })
+            {
+                dialog.Controls.Add(new Label { Bounds = new Rectangle(16, 12, 388, 44),
+                    Text = UiLanguage.Text("新建征服时生效，双方总部不计入总数。大规模布局可能过密，游戏上限尚未验证。",
+                        "New campaigns only. HQs excluded. Large layouts may overlap. Game limits are untested.") });
+                string[] labels = UiLanguage.English ? new[] {"Small","Medium","Large","Very large"} :
+                    new[] {"小","中","大","非常大"};
+                var inputs = new NumericUpDown[labels.Length];
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    int y = 64 + i * 38;
+                    int min = ModConfig.DefaultColumns[i].Length;
+                    dialog.Controls.Add(new Label { Text = labels[i], Bounds = new Rectangle(18,y+3,100,24) });
+                    inputs[i] = new NumericUpDown { Minimum = min, Maximum = int.MaxValue, Value = campaignPoints[i],
+                        Bounds = new Rectangle(122,y,84,26) };
+                    dialog.Controls.Add(inputs[i]);
+                    dialog.Controls.Add(new Label { Bounds = new Rectangle(220,y+3,182,24),
+                        Text = UiLanguage.Text("最少 ", "Min ") + min + UiLanguage.Text("   默认 ", "   Default ") + ModConfig.DefaultPoints[i] });
+                }
+                var ok = new Button { Text = UiLanguage.Text("确定","OK"), Bounds = new Rectangle(208,226,92,32), DialogResult = DialogResult.OK };
+                var cancel = new Button { Text = UiLanguage.Text("取消","Cancel"), Bounds = new Rectangle(310,226,92,32), DialogResult = DialogResult.Cancel };
+                dialog.Controls.Add(ok);
+                dialog.Controls.Add(cancel);
+                dialog.AcceptButton = ok;
+                dialog.CancelButton = cancel;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                for (int i = 0; i < inputs.Length; i++) campaignPoints[i] = (int)inputs[i].Value;
+                UpdatePointsButton();
+            }
+        }
+
         private void EditAiRatio()
         {
             using (var dialog = new Form {
@@ -4263,8 +4417,10 @@ function ConquestWaves.UpdatePurchasePhase()
             y=28;
             numGarrison=AddNumRow(limits,UiLanguage.Text("敌军开局守军倍率（每个据点）", "Starting garrison per objective"),0.25m,20m,0.25m,2,ref y);
             numResponse=AddNumRow(limits,UiLanguage.Text("敌军丢点后每次反击兵力倍率", "Strength per enemy counterattack"),0.25m,20m,0.25m,2,ref y);
-            limits.Controls.Add(new Label { Location=new Point(16,102),Size=new Size(380,44),ForeColor=gold,
-                Text=UiLanguage.Text("两项均独立计算，1 倍为原版规模。卡顿时可降至 0.5 倍。\r\n实际数量还取决于难度、据点数和参战兵力。", "1× is the base scale. Use 0.5× for fewer units.\r\nDifficulty, objectives and deployed forces affect counts.") });
+            pointsButton = new Button { Bounds = new Rectangle(16,105,379,34), FlatStyle=FlatStyle.Flat,
+                BackColor=Color.FromArgb(58,68,82), ForeColor=gold };
+            pointsButton.Click += delegate { EditCampaignPoints(); };
+            limits.Controls.Add(pointsButton);
             y=152;
             enemyLimit=AddNumRow(limits,UiLanguage.Text("攻防通用 · 敌军总上限（0 不限）", "Enemy battle cap (0 = unlimited)"),0,999999,1,0,ref y);
             limits.Controls.Add(new Label { Location=new Point(16,191),Size=new Size(380,39),ForeColor=muted,
@@ -4566,6 +4722,8 @@ function ConquestWaves.UpdatePurchasePhase()
             allyRank.SelectedIndex=cfg.AllyRank;
             allyTanks.Value=cfg.AllyTanks;
             defenseMinutes.Value = cfg.DefenseMinutes;
+            Array.Copy(cfg.CampaignPoints, campaignPoints, campaignPoints.Length);
+            UpdatePointsButton();
             enemyLimit.Value = cfg.EnemyUnitLimit;
             allyScale.Value = (decimal)cfg.AllyDefenseScale;
             numGarrison.Value = (decimal)cfg.EnemyGarrisonScale;
@@ -4714,6 +4872,7 @@ function ConquestWaves.UpdatePurchasePhase()
                 cfg.VisionSync[i] = visionSync[i].Checked;
                 cfg.VisionManual[i] = (double)visionManual[i].Value;
             }
+            Array.Copy(campaignPoints, cfg.CampaignPoints, campaignPoints.Length);
             return cfg;
         }
 
